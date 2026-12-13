@@ -1,6 +1,6 @@
 
 import re
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import (
     BaseModel,
@@ -79,3 +79,34 @@ class RegistrationResponse(BaseModel):
     email: EmailStr
     display_name: str
     is_active: bool
+
+
+class LoginRequest(BaseModel):
+    identifier: Annotated[str, Field(min_length=3, max_length=255)]
+    password: Annotated[str, Field(min_length=1, max_length=128)]
+    device_name: Annotated[str | None, Field(max_length=255)] = None
+
+    @field_validator("identifier")
+    @classmethod
+    def normalize_identifier(cls, value: str) -> str:
+        value = value.strip()
+
+        if not value:
+            raise ValueError("Username or email is required.")
+
+        return value
+
+
+class AuthenticatedUserResponse(BaseModel):
+    id: str
+    username: str
+    email: EmailStr
+    display_name: str
+    is_active: bool
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_in: int
+    user: AuthenticatedUserResponse

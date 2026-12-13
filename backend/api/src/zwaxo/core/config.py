@@ -1,6 +1,7 @@
 ﻿
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,6 +11,12 @@ class Settings(BaseSettings):
     environment: str = "development"
     debug: bool = False
     database_url: str = "postgresql+psycopg://localhost/zwaxo"
+
+    access_token_expire_minutes: int = Field(
+        default=30,
+        ge=1,
+        le=1440,
+    )
 
     model_config = SettingsConfigDict(
         env_file="backend/api/.env",

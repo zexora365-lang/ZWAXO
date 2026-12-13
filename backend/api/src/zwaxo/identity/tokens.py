@@ -1,0 +1,13 @@
+
+import hashlib
+import secrets
+
+
+def generate_access_token() -> str:
+    """Generate a cryptographically secure opaque access token."""
+    return secrets.token_urlsafe(32)
+
+
+def hash_access_token(token: str) -> str:
+    """Return the SHA-256 digest of an access token for database storage."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
