@@ -1,0 +1,62 @@
+
+import re
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+
+class RegistrationRequest(BaseModel):
+    username: Annotated[
+        str,
+        Field(min_length=3, max_length=30),
+    ]
+
+    email: EmailStr
+
+    password: Annotated[
+        str,
+        Field(min_length=12, max_length=128),
+    ]
+
+    display_name: Annotated[
+        str,
+        Field(min_length=1, max_length=80),
+    ]
+
+    @field_validator("username")
+    @classmethod
+    def validate_username(cls, value: str) -> str:
+        value = value.strip().lower()
+
+        if not re.fullmatch(r"[a-z0-9_]+", value):
+            raise ValueError(
+                "Username may contain only lowercase letters, "
+                "numbers, and underscores."
+            )
+
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        return str(value).strip().lower()
+
+    @field_validator("display_name")
+    @classmethod
+    def validate_display_name(cls, value: str) -> str:
+        value = value.strip()
+
+        if not value:
+            raise ValueError("Display name cannot be empty.")
+
+        return value
+
+
+class RegistrationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    username: str
+    email: EmailStr
+    display_name: str
+    is_active: bool
