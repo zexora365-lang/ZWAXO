@@ -1,9 +1,13 @@
 ﻿from fastapi import FastAPI
+from zwaxo.core.config import get_settings
+
+settings = get_settings()
 
 app = FastAPI(
-    title="ZWAXO API",
+    title=settings.app_name,
     description="The central backend API for the ZWAXO ecosystem.",
-    version="0.1.0",
+    version=settings.app_version,
+    debug=settings.debug,
 )
 
 
@@ -13,7 +17,7 @@ def root() -> dict[str, str]:
         "name": "ZWAXO",
         "message": "A World Beyond Social Media.",
         "status": "running",
-        "version": "0.1.0",
+        "version": settings.app_version,
     }
 
 
