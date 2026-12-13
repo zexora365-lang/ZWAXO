@@ -1,4 +1,5 @@
 
+from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -44,13 +45,17 @@ def test_session_factory():
 
 
 @pytest.fixture
-def api_client(test_session_factory) -> TestClient:
+def api_client(
+    test_session_factory,
+) -> Generator[TestClient, None, None]:
     with TestClient(app) as client:
         yield client
 
 
 @pytest.fixture
-def db_session(test_session_factory) -> Session:
+def db_session(
+    test_session_factory,
+) -> Generator[Session, None, None]:
     with test_session_factory() as session:
         yield session
 
