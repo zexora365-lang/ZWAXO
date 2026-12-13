@@ -1,10 +1,22 @@
 
+from __future__ import annotations
+
 import uuid
 from datetime import datetime
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+ from zwaxo.identity.user import User
 
 from sqlalchemy import Boolean, DateTime, String, Uuid, func, text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 from zwaxo.database.session import Base
+
+if TYPE_CHECKING:
+    from zwaxo.identity.credentials import UserCredential
+    from zwaxo.identity.session import UserSession
+    from zwaxo.users.privacy import UserPrivacy
+    from zwaxo.users.profile import UserProfile
 
 
 class User(Base):
@@ -48,4 +60,28 @@ class User(Base):
         server_default=func.now(),
         onupdate=func.now(),
         nullable=False,
+    )
+
+    credential: Mapped[UserCredential | None] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    sessions: Mapped[list[UserSession]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    profile: Mapped[UserProfile | None] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    privacy: Mapped[UserPrivacy | None] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )

@@ -1,10 +1,14 @@
 
 from datetime import datetime
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import DateTime, ForeignKey, String, Uuid, func
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 from zwaxo.database.session import Base
+
+if TYPE_CHECKING:
+    from zwaxo.identity.user import User
 
 
 class UserCredential(Base):
@@ -37,4 +41,8 @@ class UserCredential(Base):
         server_default=func.now(),
         onupdate=func.now(),
         nullable=False,
+    )
+
+    user: Mapped["User"] = relationship(
+        back_populates="credential",
     )

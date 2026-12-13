@@ -1,17 +1,15 @@
 
 import uuid
 from datetime import datetime
+from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import (
-    DateTime,
-    ForeignKey,
-    String,
-    Uuid,
-    func,
-)
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import DateTime, ForeignKey, String, Uuid, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 from zwaxo.database.session import Base
+
+if TYPE_CHECKING:
+    from zwaxo.identity.user import User
 
 
 class UserSession(Base):
@@ -60,4 +58,8 @@ class UserSession(Base):
         DateTime(timezone=True),
         server_default=func.now(),
         nullable=False,
+    )
+
+    user: Mapped["User"] = relationship(
+        back_populates="sessions",
     )
