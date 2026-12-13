@@ -2,26 +2,20 @@
 import re
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+)
 
 
 class RegistrationRequest(BaseModel):
-    username: Annotated[
-        str,
-        Field(min_length=3, max_length=30),
-    ]
-
+    username: Annotated[str, Field(min_length=3, max_length=30)]
     email: EmailStr
-
-    password: Annotated[
-        str,
-        Field(min_length=12, max_length=128),
-    ]
-
-    display_name: Annotated[
-        str,
-        Field(min_length=1, max_length=80),
-    ]
+    password: Annotated[str, Field(min_length=12, max_length=23)]
+    display_name: Annotated[str, Field(min_length=1, max_length=80)]
 
     @field_validator("username")
     @classmethod
@@ -40,6 +34,31 @@ class RegistrationRequest(BaseModel):
     @classmethod
     def normalize_email(cls, value: str) -> str:
         return str(value).strip().lower()
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_strength(cls, value: str) -> str:
+        requirements = {
+            "uppercase letter": r"[A-Z]",
+            "lowercase letter": r"[a-z]",
+            "number": r"[0-9]",
+            "special character": r"[^A-Za-z0-9]",
+        }
+
+        missing = [
+            description
+            for description, pattern in requirements.items()
+            if not re.search(pattern, value)
+        ]
+
+        if missing:
+            raise ValueError(
+                "Password must contain at least one "
+                + ", ".join(missing)
+                + "."
+            )
+
+        return value
 
     @field_validator("display_name")
     @classmethod
