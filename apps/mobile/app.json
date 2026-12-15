@@ -1,0 +1,25 @@
+
+{
+  "expo": {
+    "name": "ZWAXO",
+    "slug": "zwaxo",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.zwaxo.mobile"
+    },
+    "android": {
+      "package": "com.zwaxo.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#080A18",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    }
+  }
+}
