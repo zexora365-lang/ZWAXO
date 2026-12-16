@@ -26,7 +26,8 @@ class UserSecurityEvent(Base):
             "'login_failed', "
             "'logout', "
             "'session_revoked', "
-            "'password_changed'"
+            "'password_changed', "
+            "'password_reset'"
             ")",
             name="ck_user_security_events_event_type",
         ),

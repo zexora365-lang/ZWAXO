@@ -31,6 +31,21 @@ from zwaxo.identity.password_management import (
     PasswordReuseError,
     change_password,
 )
+from zwaxo.identity.password_reset_email import (
+    PasswordResetEmailDeliveryError,
+    PasswordResetEmailSender,
+    get_password_reset_email_sender,
+)
+from zwaxo.identity.password_reset_rate_limiter import (
+    consume_password_reset_confirmation_attempt,
+    consume_password_reset_request_attempt,
+)
+from zwaxo.identity.password_reset_service import (
+    InvalidPasswordResetTokenError,
+    PasswordResetReuseError,
+    confirm_password_reset,
+    request_password_reset,
+)
 from zwaxo.identity.registration import (
     RegistrationConflictError,
     register_user,
@@ -39,6 +54,8 @@ from zwaxo.identity.schemas import (
     AuthenticatedUserResponse,
     LoginRequest,
     PasswordChangeRequest,
+    PasswordResetConfirmRequest,
+    PasswordResetRequest,
     RegistrationRequest,
     RegistrationResponse,
     SecurityActivityListResponse,
@@ -80,13 +97,14 @@ SAFE_VALIDATION_FIELDS = {
     "session_id",
     "limit",
     "offset",
+    "token",
 }
 
 SAFE_VALIDATION_MESSAGES = {
     "missing": "Required field is missing.",
     "string_type": "Value must be a string.",
     "string_too_short": "Value is shorter than allowed.",
-    "string_too_long": "Value is longer than allowed.",
+    "string_too_long": "Value exceeds the allowed length.",
     "string_pattern_mismatch": "Value has an invalid format.",
     "value_error": "Value is invalid.",
     "email": "Email address is invalid.",
@@ -213,6 +231,15 @@ def build_session_response(
     )
 
 
+def get_client_ip(request: Request) -> str:
+    """Use the direct connection address, not untrusted forwarded headers."""
+
+    if request.client is not None and request.client.host:
+        return request.client.host
+
+    return "unknown"
+
+
 @app.get("/")
 def root() -> dict[str, str]:
     return {
@@ -285,11 +312,7 @@ def login(
             identifier=login_request.identifier,
             password=login_request.password,
             device_name=login_request.device_name,
-            ip_address=(
-                request.client.host
-                if request.client is not None
-                else None
-            ),
+            ip_address=get_client_ip(request),
         )
     except LoginRateLimitExceeded as exc:
         raise HTTPException(
@@ -344,6 +367,113 @@ def update_password(
             detail="Current password is incorrect.",
         ) from exc
     except PasswordReuseError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must be different from the current password.",
+        ) from exc
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.post(
+    "/v1/auth/password/reset/request",
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def request_password_reset_endpoint(
+    reset_request: PasswordResetRequest,
+    request: Request,
+    db: Session = Depends(get_db),  # noqa: B008
+    email_sender: PasswordResetEmailSender = Depends(  # noqa: B008
+        get_password_reset_email_sender
+    ),
+) -> dict[str, str]:
+    ip_address = get_client_ip(request)
+
+    try:
+        retry_after = consume_password_reset_request_attempt(
+            db,
+            email=reset_request.email,
+            ip_address=ip_address,
+        )
+
+        # Persist the attempt before deciding whether to return 429.
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    if retry_after > 0:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many password-reset requests. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    try:
+        request_password_reset(
+            db,
+            email=reset_request.email,
+            email_sender=email_sender,
+        )
+    except PasswordResetEmailDeliveryError:
+        # Keep the public response identical for eligible and
+        # ineligible accounts. Do not expose provider configuration.
+        pass
+
+    return {
+        "detail": (
+            "If an eligible account exists, password-reset "
+            "instructions will be sent."
+        )
+    }
+
+
+@app.post(
+    "/v1/auth/password/reset/confirm",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def confirm_password_reset_endpoint(
+    reset_request: PasswordResetConfirmRequest,
+    request: Request,
+    db: Session = Depends(get_db),  # noqa: B008
+) -> Response:
+    ip_address = get_client_ip(request)
+
+    try:
+        retry_after = consume_password_reset_confirmation_attempt(
+            db,
+            ip_address=ip_address,
+        )
+
+        # Persist the attempt before deciding whether to return 429.
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    if retry_after > 0:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many password-reset attempts. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    try:
+        confirm_password_reset(
+            db,
+            token=reset_request.token,
+            new_password=reset_request.new_password,
+            ip_address=ip_address,
+            device_name=request.headers.get("user-agent"),
+        )
+    except InvalidPasswordResetTokenError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The password-reset token is invalid or expired.",
+        ) from exc
+    except PasswordResetReuseError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="New password must be different from the current password.",

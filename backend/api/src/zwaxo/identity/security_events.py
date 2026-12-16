@@ -11,6 +11,7 @@ LOGIN_FAILED: Final = "login_failed"
 LOGOUT: Final = "logout"
 SESSION_REVOKED: Final = "session_revoked"
 PASSWORD_CHANGED: Final = "password_changed"
+PASSWORD_RESET: Final = "password_reset"
 
 ALLOWED_EVENT_TYPES: Final[frozenset[str]] = frozenset(
     {
@@ -19,6 +20,7 @@ ALLOWED_EVENT_TYPES: Final[frozenset[str]] = frozenset(
         LOGOUT,
         SESSION_REVOKED,
         PASSWORD_CHANGED,
+        PASSWORD_RESET,
     }
 )
 

@@ -94,6 +94,28 @@ class PasswordChangeRequest(BaseModel):
         return validate_password_strength(value)
 
 
+class PasswordResetRequest(BaseModel):
+    email: EmailStr
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        return str(value).strip().lower()
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    token: Annotated[str, Field(min_length=1, max_length=128)]
+    new_password: Annotated[
+        str,
+        Field(min_length=12, max_length=23),
+    ]
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password(cls, value: str) -> str:
+        return validate_password_strength(value)
+
+
 class RegistrationResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

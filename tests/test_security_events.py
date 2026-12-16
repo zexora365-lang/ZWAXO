@@ -14,6 +14,7 @@ from zwaxo.identity.security_events import (
     LOGIN_SUCCEEDED,
     LOGOUT,
     PASSWORD_CHANGED,
+    PASSWORD_RESET,
     SESSION_REVOKED,
     InvalidSecurityEventError,
     record_security_event,
@@ -63,6 +64,7 @@ def test_user(db_session: Session) -> User:
         LOGOUT,
         SESSION_REVOKED,
         PASSWORD_CHANGED,
+        PASSWORD_RESET,
     ],
 )
 def test_supported_security_events_are_recorded(
@@ -164,7 +166,6 @@ def test_security_event_converts_blank_details_to_none(
         "",
         "unknown_event",
         "LOGIN_SUCCEEDED",
-        "password_reset",
     ],
 )
 def test_unsupported_event_type_is_rejected(
@@ -222,8 +223,6 @@ def test_security_event_uses_supplied_timestamp(
     db_session.commit()
     db_session.refresh(event)
 
-    # SQLite drops timezone information; interpret its returned
-    # naive timestamp as UTC for this database-specific test.
     stored_timestamp = event.created_at.replace(tzinfo=UTC)
 
     assert stored_timestamp == occurred_at
@@ -239,10 +238,8 @@ def test_security_event_service_leaves_commit_to_caller(
         event_type=LOGIN_SUCCEEDED,
     )
 
-    # The event is pending in the caller's transaction.
     assert event in db_session.new
 
-    # The caller can roll back the event.
     db_session.rollback()
 
     stored_event = db_session.scalar(
