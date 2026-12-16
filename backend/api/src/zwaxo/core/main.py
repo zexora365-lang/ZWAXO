@@ -1,4 +1,5 @@
 ﻿
+import logging
 from uuid import UUID
 
 from fastapi import (
@@ -10,6 +11,8 @@ from fastapi import (
     Response,
     status,
 )
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from zwaxo.core.config import get_settings
@@ -53,6 +56,8 @@ from zwaxo.identity.session_management import (
 )
 from zwaxo.identity.user import User
 
+logger = logging.getLogger(__name__)
+
 settings = get_settings()
 
 app = FastAPI(
@@ -60,6 +65,127 @@ app = FastAPI(
     version=settings.app_version,
     debug=settings.debug,
 )
+
+
+SAFE_VALIDATION_FIELDS = {
+    "username",
+    "email",
+    "password",
+    "display_name",
+    "identifier",
+    "device_name",
+    "current_password",
+    "new_password",
+    "session_id",
+    "limit",
+    "offset",
+}
+
+SAFE_VALIDATION_MESSAGES = {
+    "missing": "Required field is missing.",
+    "string_type": "Value must be a string.",
+    "string_too_short": "Value is shorter than allowed.",
+    "string_too_long": "Value is longer than allowed.",
+    "string_pattern_mismatch": "Value has an invalid format.",
+    "value_error": "Value is invalid.",
+    "email": "Email address is invalid.",
+    "json_invalid": "Request body must contain valid JSON.",
+    "int_parsing": "Value must be an integer.",
+    "int_type": "Value must be an integer.",
+    "greater_than": "Value is below the allowed range.",
+    "greater_than_equal": "Value is below the allowed range.",
+    "less_than": "Value exceeds the allowed range.",
+    "less_than_equal": "Value exceeds the allowed range.",
+    "uuid_parsing": "Identifier has an invalid format.",
+    "uuid_type": "Identifier has an invalid format.",
+    "list_type": "Value must be a list.",
+    "dict_type": "Value must be an object.",
+    "bool_parsing": "Value must be a boolean.",
+    "bool_type": "Value must be a boolean.",
+}
+
+SAFE_VALIDATION_TYPES = set(SAFE_VALIDATION_MESSAGES)
+
+
+def sanitize_validation_location(
+    location: tuple[object, ...],
+) -> list[str | int]:
+    """Return only recognized API locations and field names."""
+
+    safe_location: list[str | int] = []
+
+    safe_sections = {
+        "body",
+        "query",
+        "path",
+        "header",
+        "cookie",
+    }
+
+    for part in location:
+        if isinstance(part, str):
+            if part in safe_sections or part in SAFE_VALIDATION_FIELDS:
+                safe_location.append(part)
+        elif isinstance(part, int) and not isinstance(part, bool):
+            # Numeric locations are not needed in public error responses.
+            continue
+
+    return safe_location
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_exception_handler(
+    request: Request,
+    exc: RequestValidationError,
+) -> JSONResponse:
+    """Return validation errors without exposing submitted values."""
+
+    sanitized_errors = []
+
+    for error in exc.errors():
+        error_type = error.get("type", "invalid_value")
+
+        if error_type not in SAFE_VALIDATION_TYPES:
+            error_type = "invalid_value"
+
+        location = sanitize_validation_location(
+            error.get("loc", ())
+        )
+
+        sanitized_errors.append(
+            {
+                "loc": location,
+                "msg": SAFE_VALIDATION_MESSAGES.get(
+                    error_type,
+                    "Value is invalid.",
+                ),
+                "type": error_type,
+            }
+        )
+
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={"detail": sanitized_errors},
+    )
+
+
+@app.exception_handler(Exception)
+async def unexpected_exception_handler(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Hide unexpected internal errors from API clients."""
+
+    logger.exception(
+        "Unhandled API exception during request processing."
+    )
+
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={
+            "detail": "An unexpected server error occurred."
+        },
+    )
 
 
 def build_authenticated_user_response(
