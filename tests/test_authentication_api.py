@@ -1,6 +1,7 @@
 
 from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -86,6 +87,27 @@ def login_payload(
     }
 
 
+def login_user(
+    api_client: TestClient,
+    identifier: str = "test_user",
+    device_name: str = "Test Device",
+) -> str:
+    payload = login_payload(identifier)
+    payload["device_name"] = device_name
+
+    response = api_client.post(
+        "/v1/auth/login",
+        json=payload,
+    )
+
+    assert response.status_code == 200
+    return response.json()["access_token"]
+
+
+def bearer_headers(access_token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {access_token}"}
+
+
 def test_login_with_username_succeeds(
     api_client: TestClient,
     registered_user: dict,
@@ -152,14 +174,7 @@ def test_login_creates_hashed_database_session(
     registered_user: dict,
     db_session: Session,
 ) -> None:
-    response = api_client.post(
-        "/v1/auth/login",
-        json=login_payload(),
-    )
-
-    assert response.status_code == 200
-
-    access_token = response.json()["access_token"]
+    access_token = login_user(api_client)
 
     session = db_session.scalar(
         select(UserSession).where(
@@ -198,16 +213,11 @@ def test_authenticated_user_endpoint_accepts_valid_token(
     api_client: TestClient,
     registered_user: dict,
 ) -> None:
-    login_response = api_client.post(
-        "/v1/auth/login",
-        json=login_payload(),
-    )
-
-    access_token = login_response.json()["access_token"]
+    access_token = login_user(api_client)
 
     response = api_client.get(
         "/v1/auth/me",
-        headers={"Authorization": f"Bearer {access_token}"},
+        headers=bearer_headers(access_token),
     )
 
     assert response.status_code == 200
@@ -229,7 +239,7 @@ def test_authenticated_user_endpoint_rejects_invalid_token(
 ) -> None:
     response = api_client.get(
         "/v1/auth/me",
-        headers={"Authorization": "Bearer invalid-token"},
+        headers=bearer_headers("invalid-token"),
     )
 
     assert response.status_code == 401
@@ -240,12 +250,7 @@ def test_authenticated_user_endpoint_rejects_expired_session(
     registered_user: dict,
     db_session: Session,
 ) -> None:
-    login_response = api_client.post(
-        "/v1/auth/login",
-        json=login_payload(),
-    )
-
-    access_token = login_response.json()["access_token"]
+    access_token = login_user(api_client)
 
     session = db_session.scalar(
         select(UserSession).where(
@@ -260,7 +265,7 @@ def test_authenticated_user_endpoint_rejects_expired_session(
 
     response = api_client.get(
         "/v1/auth/me",
-        headers={"Authorization": f"Bearer {access_token}"},
+        headers=bearer_headers(access_token),
     )
 
     assert response.status_code == 401
@@ -271,12 +276,7 @@ def test_authenticated_user_endpoint_rejects_revoked_session(
     registered_user: dict,
     db_session: Session,
 ) -> None:
-    login_response = api_client.post(
-        "/v1/auth/login",
-        json=login_payload(),
-    )
-
-    access_token = login_response.json()["access_token"]
+    access_token = login_user(api_client)
 
     session = db_session.scalar(
         select(UserSession).where(
@@ -291,7 +291,7 @@ def test_authenticated_user_endpoint_rejects_revoked_session(
 
     response = api_client.get(
         "/v1/auth/me",
-        headers={"Authorization": f"Bearer {access_token}"},
+        headers=bearer_headers(access_token),
     )
 
     assert response.status_code == 401
@@ -324,12 +324,7 @@ def test_authenticated_endpoint_rejects_inactive_account(
     registered_user: dict,
     db_session: Session,
 ) -> None:
-    login_response = api_client.post(
-        "/v1/auth/login",
-        json=login_payload(),
-    )
-
-    access_token = login_response.json()["access_token"]
+    access_token = login_user(api_client)
 
     user = db_session.scalar(
         select(User).where(User.username == "test_user")
@@ -342,7 +337,300 @@ def test_authenticated_endpoint_rejects_inactive_account(
 
     response = api_client.get(
         "/v1/auth/me",
-        headers={"Authorization": f"Bearer {access_token}"},
+        headers=bearer_headers(access_token),
+    )
+
+    assert response.status_code == 401
+
+
+def test_logout_revokes_current_session(
+    api_client: TestClient,
+    registered_user: dict,
+    db_session: Session,
+) -> None:
+    access_token = login_user(api_client)
+
+    response = api_client.post(
+        "/v1/auth/logout",
+        headers=bearer_headers(access_token),
+    )
+
+    assert response.status_code == 204
+
+    session = db_session.scalar(
+        select(UserSession).where(
+            UserSession.token_hash == hash_access_token(access_token)
+        )
+    )
+
+    assert session is not None
+    assert session.revoked_at is not None
+
+
+def test_logout_token_cannot_be_reused(
+    api_client: TestClient,
+    registered_user: dict,
+) -> None:
+    access_token = login_user(api_client)
+    headers = bearer_headers(access_token)
+
+    logout_response = api_client.post(
+        "/v1/auth/logout",
+        headers=headers,
+    )
+
+    assert logout_response.status_code == 204
+
+    response = api_client.get(
+        "/v1/auth/me",
+        headers=headers,
+    )
+
+    assert response.status_code == 401
+
+
+def test_logout_rejects_missing_token(
+    api_client: TestClient,
+) -> None:
+    response = api_client.post("/v1/auth/logout")
+
+    assert response.status_code == 401
+
+
+def test_logout_rejects_invalid_token(
+    api_client: TestClient,
+) -> None:
+    response = api_client.post(
+        "/v1/auth/logout",
+        headers=bearer_headers("invalid-token"),
+    )
+
+    assert response.status_code == 401
+
+
+def test_session_list_contains_current_and_other_active_sessions(
+    api_client: TestClient,
+    registered_user: dict,
+) -> None:
+    login_user(api_client, device_name="Desktop")
+    second_token = login_user(api_client, device_name="Mobile")
+
+    response = api_client.get(
+        "/v1/auth/sessions",
+        headers=bearer_headers(second_token),
+    )
+
+    assert response.status_code == 200
+
+    sessions = response.json()["sessions"]
+
+    assert len(sessions) == 2
+    assert {item["device_name"] for item in sessions} == {
+        "Desktop",
+        "Mobile",
+    }
+
+    current_sessions = [
+        item for item in sessions if item["is_current"]
+    ]
+
+    assert len(current_sessions) == 1
+    assert current_sessions[0]["device_name"] == "Mobile"
+
+    assert all("token_hash" not in item for item in sessions)
+    assert all("ip_address" not in item for item in sessions)
+    assert all("access_token" not in item for item in sessions)
+
+
+def test_session_list_excludes_expired_and_revoked_sessions(
+    api_client: TestClient,
+    registered_user: dict,
+    db_session: Session,
+) -> None:
+    expired_token = login_user(api_client, device_name="Expired")
+    revoked_token = login_user(api_client, device_name="Revoked")
+    active_token = login_user(api_client, device_name="Active")
+
+    expired_session = db_session.scalar(
+        select(UserSession).where(
+            UserSession.token_hash == hash_access_token(expired_token)
+        )
+    )
+    revoked_session = db_session.scalar(
+        select(UserSession).where(
+            UserSession.token_hash == hash_access_token(revoked_token)
+        )
+    )
+
+    assert expired_session is not None
+    assert revoked_session is not None
+
+    expired_session.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    revoked_session.revoked_at = datetime.now(UTC)
+    db_session.commit()
+
+    response = api_client.get(
+        "/v1/auth/sessions",
+        headers=bearer_headers(active_token),
+    )
+
+    assert response.status_code == 200
+
+    sessions = response.json()["sessions"]
+
+    assert len(sessions) == 1
+    assert sessions[0]["device_name"] == "Active"
+
+
+def test_session_list_rejects_missing_token(
+    api_client: TestClient,
+) -> None:
+    response = api_client.get("/v1/auth/sessions")
+
+    assert response.status_code == 401
+
+
+def test_revoke_own_session_succeeds(
+    api_client: TestClient,
+    registered_user: dict,
+    db_session: Session,
+) -> None:
+    current_token = login_user(api_client, device_name="Current")
+    target_token = login_user(api_client, device_name="Other Device")
+
+    target_session = db_session.scalar(
+        select(UserSession).where(
+            UserSession.token_hash == hash_access_token(target_token)
+        )
+    )
+
+    assert target_session is not None
+
+    response = api_client.delete(
+        f"/v1/auth/sessions/{target_session.id}",
+        headers=bearer_headers(current_token),
+    )
+
+    assert response.status_code == 204
+
+    db_session.refresh(target_session)
+    assert target_session.revoked_at is not None
+
+    current_response = api_client.get(
+        "/v1/auth/me",
+        headers=bearer_headers(current_token),
+    )
+
+    assert current_response.status_code == 200
+
+
+def test_revoked_session_token_cannot_be_used(
+    api_client: TestClient,
+    registered_user: dict,
+    db_session: Session,
+) -> None:
+    current_token = login_user(api_client)
+    target_token = login_user(api_client, device_name="Target")
+
+    target_session = db_session.scalar(
+        select(UserSession).where(
+            UserSession.token_hash == hash_access_token(target_token)
+        )
+    )
+
+    assert target_session is not None
+
+    response = api_client.delete(
+        f"/v1/auth/sessions/{target_session.id}",
+        headers=bearer_headers(current_token),
+    )
+
+    assert response.status_code == 204
+
+    target_response = api_client.get(
+        "/v1/auth/me",
+        headers=bearer_headers(target_token),
+    )
+
+    assert target_response.status_code == 401
+
+
+def test_cannot_revoke_another_users_session(
+    api_client: TestClient,
+    registered_user: dict,
+    db_session: Session,
+) -> None:
+    owner_token = login_user(api_client)
+
+    owner_session = db_session.scalar(
+        select(UserSession).where(
+            UserSession.token_hash == hash_access_token(owner_token)
+        )
+    )
+
+    assert owner_session is not None
+
+    second_user_response = api_client.post(
+        "/v1/auth/register",
+        json={
+            "username": "another_user",
+            "email": "another@example.com",
+            "password": "Strong-Password-123!",
+            "display_name": "Another User",
+        },
+    )
+
+    assert second_user_response.status_code == 201
+
+    second_user_token = login_user(
+        api_client,
+        identifier="another_user",
+    )
+
+    response = api_client.delete(
+        f"/v1/auth/sessions/{owner_session.id}",
+        headers=bearer_headers(second_user_token),
+    )
+
+    assert response.status_code == 404
+
+    db_session.refresh(owner_session)
+    assert owner_session.revoked_at is None
+
+
+def test_revoke_unknown_session_returns_not_found(
+    api_client: TestClient,
+    registered_user: dict,
+) -> None:
+    access_token = login_user(api_client)
+
+    response = api_client.delete(
+        f"/v1/auth/sessions/{uuid4()}",
+        headers=bearer_headers(access_token),
+    )
+
+    assert response.status_code == 404
+
+
+def test_revoke_malformed_session_id_returns_validation_error(
+    api_client: TestClient,
+    registered_user: dict,
+) -> None:
+    access_token = login_user(api_client)
+
+    response = api_client.delete(
+        "/v1/auth/sessions/not-a-uuid",
+        headers=bearer_headers(access_token),
+    )
+
+    assert response.status_code == 422
+
+
+def test_revoke_session_rejects_missing_token(
+    api_client: TestClient,
+) -> None:
+    response = api_client.delete(
+        f"/v1/auth/sessions/{uuid4()}",
     )
 
     assert response.status_code == 401

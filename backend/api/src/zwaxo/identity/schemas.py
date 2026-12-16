@@ -1,5 +1,6 @@
 
 import re
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -110,3 +111,15 @@ class TokenResponse(BaseModel):
     token_type: Literal["bearer"] = "bearer"
     expires_in: int
     user: AuthenticatedUserResponse
+
+
+class SessionResponse(BaseModel):
+    id: str
+    device_name: str | None
+    created_at: datetime
+    expires_at: datetime
+    is_current: bool
+
+
+class SessionListResponse(BaseModel):
+    sessions: list[SessionResponse]

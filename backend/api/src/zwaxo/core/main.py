@@ -1,5 +1,7 @@
 ﻿
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from uuid import UUID
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from zwaxo.core.config import get_settings
@@ -8,7 +10,10 @@ from zwaxo.identity.authentication import (
     AuthenticationError,
     authenticate_user,
 )
-from zwaxo.identity.dependencies import get_current_user
+from zwaxo.identity.dependencies import (
+    get_current_session,
+    get_current_user,
+)
 from zwaxo.identity.registration import (
     RegistrationConflictError,
     register_user,
@@ -18,7 +23,16 @@ from zwaxo.identity.schemas import (
     LoginRequest,
     RegistrationRequest,
     RegistrationResponse,
+    SessionListResponse,
+    SessionResponse,
     TokenResponse,
+)
+from zwaxo.identity.session import UserSession
+from zwaxo.identity.session_management import (
+    SessionNotFoundError,
+    list_active_sessions,
+    revoke_current_session,
+    revoke_session,
 )
 from zwaxo.identity.user import User
 
@@ -40,6 +54,19 @@ def build_authenticated_user_response(
         email=user.email,
         display_name=user.profile.display_name,
         is_active=user.is_active,
+    )
+
+
+def build_session_response(
+    user_session: UserSession,
+    current_session_id: UUID,
+) -> SessionResponse:
+    return SessionResponse(
+        id=str(user_session.id),
+        device_name=user_session.device_name,
+        created_at=user_session.created_at,
+        expires_at=user_session.expires_at,
+        is_current=user_session.id == current_session_id,
     )
 
 
@@ -143,3 +170,60 @@ def get_authenticated_user(
     current_user: User = Depends(get_current_user),  # noqa: B008
 ) -> AuthenticatedUserResponse:
     return build_authenticated_user_response(current_user)
+
+
+@app.post(
+    "/v1/auth/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def logout(
+    current_session: UserSession = Depends(get_current_session),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+) -> Response:
+    revoke_current_session(db, current_session)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get(
+    "/v1/auth/sessions",
+    response_model=SessionListResponse,
+)
+def get_sessions(
+    current_session: UserSession = Depends(get_current_session),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+) -> SessionListResponse:
+    sessions = list_active_sessions(
+        db=db,
+        user_id=current_session.user_id,
+    )
+
+    return SessionListResponse(
+        sessions=[
+            build_session_response(session, current_session.id)
+            for session in sessions
+        ]
+    )
+
+
+@app.delete(
+    "/v1/auth/sessions/{session_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_session(
+    session_id: UUID,
+    current_session: UserSession = Depends(get_current_session),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+) -> Response:
+    try:
+        revoke_session(
+            db=db,
+            user_id=current_session.user_id,
+            session_id=session_id,
+        )
+    except SessionNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Active session not found.",
+        ) from exc
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
