@@ -4,6 +4,11 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from zwaxo.identity.security_events import (
+    LOGOUT,
+    SESSION_REVOKED,
+    record_security_event,
+)
 from zwaxo.identity.session import UserSession
 
 
@@ -39,25 +44,40 @@ def revoke_session(
 ) -> UserSession:
     """Revoke one active session belonging to the specified user."""
 
-    now = datetime.now(UTC)
+    try:
+        now = datetime.now(UTC)
 
-    statement = select(UserSession).where(
-        UserSession.id == session_id,
-        UserSession.user_id == user_id,
-        UserSession.revoked_at.is_(None),
-        UserSession.expires_at > now,
-    )
+        statement = select(UserSession).where(
+            UserSession.id == session_id,
+            UserSession.user_id == user_id,
+            UserSession.revoked_at.is_(None),
+            UserSession.expires_at > now,
+        )
 
-    user_session = db.scalar(statement)
+        user_session = db.scalar(statement)
 
-    if user_session is None:
-        raise SessionNotFoundError
+        if user_session is None:
+            raise SessionNotFoundError
 
-    user_session.revoked_at = now
-    db.commit()
-    db.refresh(user_session)
+        user_session.revoked_at = now
 
-    return user_session
+        record_security_event(
+            db,
+            user_id=user_id,
+            event_type=SESSION_REVOKED,
+            ip_address=user_session.ip_address,
+            device_name=user_session.device_name,
+            occurred_at=now,
+        )
+
+        db.commit()
+        db.refresh(user_session)
+
+        return user_session
+
+    except Exception:
+        db.rollback()
+        raise
 
 
 def revoke_current_session(
@@ -66,5 +86,22 @@ def revoke_current_session(
 ) -> None:
     """Revoke the exact session used to authenticate the request."""
 
-    current_session.revoked_at = datetime.now(UTC)
-    db.commit()
+    try:
+        now = datetime.now(UTC)
+
+        current_session.revoked_at = now
+
+        record_security_event(
+            db,
+            user_id=current_session.user_id,
+            event_type=LOGOUT,
+            ip_address=current_session.ip_address,
+            device_name=current_session.device_name,
+            occurred_at=now,
+        )
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise

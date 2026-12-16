@@ -1,7 +1,15 @@
 ﻿
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi import (
+    Depends,
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from zwaxo.core.config import get_settings
@@ -29,10 +37,13 @@ from zwaxo.identity.schemas import (
     PasswordChangeRequest,
     RegistrationRequest,
     RegistrationResponse,
+    SecurityActivityListResponse,
+    SecurityActivityResponse,
     SessionListResponse,
     SessionResponse,
     TokenResponse,
 )
+from zwaxo.identity.security_activity import list_security_activity
 from zwaxo.identity.session import UserSession
 from zwaxo.identity.session_management import (
     SessionNotFoundError,
@@ -264,3 +275,36 @@ def delete_session(
         ) from exc
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get(
+    "/v1/auth/security/activity",
+    response_model=SecurityActivityListResponse,
+)
+def get_security_activity(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=10000),
+    current_session: UserSession = Depends(get_current_session),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+) -> SecurityActivityListResponse:
+    events, has_more = list_security_activity(
+        db=db,
+        user_id=current_session.user_id,
+        limit=limit,
+        offset=offset,
+    )
+
+    return SecurityActivityListResponse(
+        events=[
+            SecurityActivityResponse(
+                id=str(event.id),
+                event_type=event.event_type,
+                device_name=event.device_name,
+                created_at=event.created_at,
+            )
+            for event in events
+        ],
+        limit=limit,
+        offset=offset,
+        has_more=has_more,
+    )

@@ -8,8 +8,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 from zwaxo.core.main import app
 from zwaxo.database.dependencies import get_db
-from zwaxo.database.models import Base
+from zwaxo.database.models import Base, UserSecurityEvent
 from zwaxo.identity.credentials import UserCredential
+from zwaxo.identity.security_events import PASSWORD_CHANGED
 from zwaxo.identity.session import UserSession
 from zwaxo.identity.tokens import hash_access_token
 from zwaxo.identity.user import User
@@ -145,6 +146,22 @@ def get_session(
     return user_session
 
 
+def get_security_events(
+    db_session: Session,
+) -> list[UserSecurityEvent]:
+    return list(
+        db_session.scalars(
+            select(UserSecurityEvent)
+            .join(User)
+            .where(User.username == "test_user")
+            .order_by(
+                UserSecurityEvent.created_at,
+                UserSecurityEvent.id,
+            )
+        ).all()
+    )
+
+
 def test_password_change_succeeds_and_preserves_current_session(
     api_client: TestClient,
     registered_user: dict,
@@ -180,6 +197,19 @@ def test_password_change_succeeds_and_preserves_current_session(
     assert credential.password_changed_at is not None
     assert credential.password_hash != CURRENT_PASSWORD
 
+    events = get_security_events(db_session)
+    password_events = [
+        event
+        for event in events
+        if event.event_type == PASSWORD_CHANGED
+    ]
+
+    assert len(password_events) == 1
+
+    password_event = password_events[0]
+    assert password_event.device_name == "Current Device"
+    assert password_event.created_at is not None
+
     current_response = api_client.get(
         "/v1/auth/me",
         headers=bearer_headers(current_token),
@@ -193,6 +223,76 @@ def test_password_change_succeeds_and_preserves_current_session(
     )
 
     assert other_response.status_code == 401
+
+
+def test_password_change_rolls_back_if_security_event_recording_fails(
+    api_client: TestClient,
+    registered_user: dict,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    current_token = login_user(
+        api_client,
+        device_name="Current Device",
+    )
+    other_token = login_user(
+        api_client,
+        device_name="Other Device",
+    )
+
+    credential = get_user_credential(db_session)
+    current_session = get_session(db_session, current_token)
+    other_session = get_session(db_session, other_token)
+
+    original_password_hash = credential.password_hash
+    original_password_changed_at = credential.password_changed_at
+
+    def fail_recording_event(*args, **kwargs):
+        raise RuntimeError("Simulated security event storage failure.")
+
+    monkeypatch.setattr(
+        "zwaxo.identity.password_management.record_security_event",
+        fail_recording_event,
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Simulated security event storage failure",
+    ):
+        change_password_request(
+            api_client,
+            current_token,
+        )
+
+    db_session.expire_all()
+
+    credential = get_user_credential(db_session)
+    current_session = get_session(db_session, current_token)
+    other_session = get_session(db_session, other_token)
+
+    assert credential.password_hash == original_password_hash
+    assert credential.password_changed_at == original_password_changed_at
+
+    assert current_session.revoked_at is None
+    assert other_session.revoked_at is None
+
+    password_events = [
+        event
+        for event in get_security_events(db_session)
+        if event.event_type == PASSWORD_CHANGED
+    ]
+
+    assert password_events == []
+
+    old_password_login = api_client.post(
+        "/v1/auth/login",
+        json={
+            "identifier": "test_user",
+            "password": CURRENT_PASSWORD,
+        },
+    )
+
+    assert old_password_login.status_code == 200
 
 
 def test_password_change_rejects_incorrect_current_password(
@@ -225,6 +325,12 @@ def test_password_change_rejects_incorrect_current_password(
     other_session = get_session(db_session, other_token)
     assert other_session.revoked_at is None
 
+    assert not [
+        event
+        for event in get_security_events(db_session)
+        if event.event_type == PASSWORD_CHANGED
+    ]
+
 
 def test_password_change_rejects_reusing_current_password(
     api_client: TestClient,
@@ -248,6 +354,12 @@ def test_password_change_rejects_reusing_current_password(
 
     assert credential.password_hash == original_hash
     assert credential.password_changed_at is None
+
+    assert not [
+        event
+        for event in get_security_events(db_session)
+        if event.event_type == PASSWORD_CHANGED
+    ]
 
 
 @pytest.mark.parametrize(

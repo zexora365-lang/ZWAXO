@@ -1,10 +1,7 @@
 
-"""
-Central registration point for all ZWAXO database models.
-"""
-
 from zwaxo.database.session import Base
 from zwaxo.identity.credentials import UserCredential
+from zwaxo.identity.security_event import UserSecurityEvent
 from zwaxo.identity.session import UserSession
 from zwaxo.identity.user import User
 from zwaxo.users.privacy import UserPrivacy
@@ -16,5 +13,6 @@ __all__ = [
     "UserCredential",
     "UserPrivacy",
     "UserProfile",
+    "UserSecurityEvent",
     "UserSession",
 ]

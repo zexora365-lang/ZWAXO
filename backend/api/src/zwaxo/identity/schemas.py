@@ -145,3 +145,17 @@ class SessionResponse(BaseModel):
 
 class SessionListResponse(BaseModel):
     sessions: list[SessionResponse]
+
+
+class SecurityActivityResponse(BaseModel):
+    id: str
+    event_type: str
+    device_name: str | None
+    created_at: datetime
+
+
+class SecurityActivityListResponse(BaseModel):
+    events: list[SecurityActivityResponse]
+    limit: int
+    offset: int
+    has_more: bool

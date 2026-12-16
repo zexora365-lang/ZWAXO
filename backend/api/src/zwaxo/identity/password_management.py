@@ -6,6 +6,10 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from zwaxo.identity.credentials import UserCredential
 from zwaxo.identity.passwords import hash_password, verify_password
+from zwaxo.identity.security_events import (
+    PASSWORD_CHANGED,
+    record_security_event,
+)
 from zwaxo.identity.session import UserSession
 
 
@@ -29,11 +33,19 @@ def change_password(
 
     The session used for this request remains active.
 
+    The password change, session revocations, and security event
+    are committed together.
+
     Returns:
         Number of other sessions revoked.
     """
 
     try:
+        if current_session.user_id != user_id:
+            raise ValueError(
+                "The current session does not belong to this user."
+            )
+
         credential = db.scalar(
             select(UserCredential)
             .where(UserCredential.user_id == user_id)
@@ -74,6 +86,15 @@ def change_password(
         )
 
         revoked_count = result.rowcount or 0
+
+        record_security_event(
+            db,
+            user_id=user_id,
+            event_type=PASSWORD_CHANGED,
+            ip_address=current_session.ip_address,
+            device_name=current_session.device_name,
+            occurred_at=now,
+        )
 
         db.commit()
 

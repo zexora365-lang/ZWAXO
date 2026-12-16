@@ -6,6 +6,11 @@ from sqlalchemy.orm import Session
 from zwaxo.core.config import get_settings
 from zwaxo.identity.credentials import UserCredential
 from zwaxo.identity.passwords import verify_password_and_update
+from zwaxo.identity.security_events import (
+    LOGIN_FAILED,
+    LOGIN_SUCCEEDED,
+    record_security_event,
+)
 from zwaxo.identity.session import UserSession
 from zwaxo.identity.tokens import generate_access_token, hash_access_token
 from zwaxo.identity.user import User
@@ -15,6 +20,28 @@ class AuthenticationError(Exception):
     """Raised when login credentials are invalid or the account is inactive."""
 
 
+def _record_failed_login(
+    db: Session,
+    *,
+    user: User,
+    device_name: str | None,
+    ip_address: str | None,
+    occurred_at: datetime,
+) -> None:
+    """Persist a failed-login event without creating an access session."""
+
+    record_security_event(
+        db,
+        user_id=user.id,
+        event_type=LOGIN_FAILED,
+        ip_address=ip_address,
+        device_name=device_name,
+        occurred_at=occurred_at,
+    )
+
+    db.commit()
+
+
 def authenticate_user(
     db: Session,
     identifier: str,
@@ -22,7 +49,7 @@ def authenticate_user(
     device_name: str | None = None,
     ip_address: str | None = None,
 ) -> tuple[User, str, int]:
-    """Authenticate a user and create a persistent access-token session."""
+    """Authenticate a user and record the corresponding security event."""
 
     normalized_identifier = identifier.strip().lower()
 
@@ -36,7 +63,24 @@ def authenticate_user(
             )
         )
 
-        if user is None or not user.is_active:
+        # Unknown identifiers receive the same public error, but cannot
+        # produce a user-specific security event.
+        if user is None:
+            raise AuthenticationError(
+                "Invalid username/email or password."
+            )
+
+        now = datetime.now(UTC)
+
+        if not user.is_active:
+            _record_failed_login(
+                db,
+                user=user,
+                device_name=device_name,
+                ip_address=ip_address,
+                occurred_at=now,
+            )
+
             raise AuthenticationError(
                 "Invalid username/email or password."
             )
@@ -48,6 +92,14 @@ def authenticate_user(
         )
 
         if credential is None:
+            _record_failed_login(
+                db,
+                user=user,
+                device_name=device_name,
+                ip_address=ip_address,
+                occurred_at=now,
+            )
+
             raise AuthenticationError(
                 "Invalid username/email or password."
             )
@@ -58,12 +110,19 @@ def authenticate_user(
         )
 
         if not verified:
+            _record_failed_login(
+                db,
+                user=user,
+                device_name=device_name,
+                ip_address=ip_address,
+                occurred_at=now,
+            )
+
             raise AuthenticationError(
                 "Invalid username/email or password."
             )
 
         settings = get_settings()
-        now = datetime.now(UTC)
         expires_at = now + timedelta(
             minutes=settings.access_token_expire_minutes
         )
@@ -82,6 +141,16 @@ def authenticate_user(
         )
 
         db.add(session)
+
+        record_security_event(
+            db,
+            user_id=user.id,
+            event_type=LOGIN_SUCCEEDED,
+            ip_address=ip_address,
+            device_name=device_name,
+            occurred_at=now,
+        )
+
         db.commit()
 
         return (
@@ -89,6 +158,11 @@ def authenticate_user(
             access_token,
             settings.access_token_expire_minutes * 60,
         )
+
+    except AuthenticationError:
+        # Failed-login events have already been committed when applicable.
+        # Do not roll back those records.
+        raise
 
     except Exception:
         db.rollback()

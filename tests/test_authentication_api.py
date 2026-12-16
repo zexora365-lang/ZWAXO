@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 from zwaxo.core.main import app
 from zwaxo.database.dependencies import get_db
-from zwaxo.database.models import Base
+from zwaxo.database.models import Base, UserSecurityEvent
 from zwaxo.identity.session import UserSession
 from zwaxo.identity.tokens import hash_access_token
 from zwaxo.identity.user import User
@@ -106,6 +106,23 @@ def login_user(
 
 def bearer_headers(access_token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {access_token}"}
+
+
+def get_security_events(
+    db_session: Session,
+    username: str = "test_user",
+) -> list[UserSecurityEvent]:
+    return list(
+        db_session.scalars(
+            select(UserSecurityEvent)
+            .join(User)
+            .where(User.username == username)
+            .order_by(
+                UserSecurityEvent.created_at,
+                UserSecurityEvent.id,
+            )
+        ).all()
+    )
 
 
 def test_login_with_username_succeeds(
@@ -348,7 +365,10 @@ def test_logout_revokes_current_session(
     registered_user: dict,
     db_session: Session,
 ) -> None:
-    access_token = login_user(api_client)
+    access_token = login_user(
+        api_client,
+        device_name="Logout Device",
+    )
 
     response = api_client.post(
         "/v1/auth/logout",
@@ -365,6 +385,81 @@ def test_logout_revokes_current_session(
 
     assert session is not None
     assert session.revoked_at is not None
+
+    events = get_security_events(db_session)
+    logout_events = [
+        event
+        for event in events
+        if event.event_type == "logout"
+    ]
+
+    assert len(logout_events) == 1
+    assert logout_events[0].device_name == "Logout Device"
+    assert logout_events[0].user_id == session.user_id
+
+
+def test_logout_rolls_back_if_security_event_recording_fails(
+    api_client: TestClient,
+    registered_user: dict,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    access_token = login_user(
+        api_client,
+        device_name="Logout Device",
+    )
+
+    user_session = db_session.scalar(
+        select(UserSession).where(
+            UserSession.token_hash == hash_access_token(access_token)
+        )
+    )
+
+    assert user_session is not None
+    assert user_session.revoked_at is None
+
+    def fail_recording_event(*args, **kwargs):
+        raise RuntimeError("Simulated security event storage failure.")
+
+    monkeypatch.setattr(
+        "zwaxo.identity.session_management.record_security_event",
+        fail_recording_event,
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Simulated security event storage failure",
+    ):
+        api_client.post(
+            "/v1/auth/logout",
+            headers=bearer_headers(access_token),
+        )
+
+    db_session.expire_all()
+
+    user_session = db_session.scalar(
+        select(UserSession).where(
+            UserSession.token_hash == hash_access_token(access_token)
+        )
+    )
+
+    assert user_session is not None
+    assert user_session.revoked_at is None
+
+    logout_events = [
+        event
+        for event in get_security_events(db_session)
+        if event.event_type == "logout"
+    ]
+
+    assert logout_events == []
+
+    authenticated_response = api_client.get(
+        "/v1/auth/me",
+        headers=bearer_headers(access_token),
+    )
+
+    assert authenticated_response.status_code == 200
 
 
 def test_logout_token_cannot_be_reused(
@@ -516,12 +611,93 @@ def test_revoke_own_session_succeeds(
     db_session.refresh(target_session)
     assert target_session.revoked_at is not None
 
+    events = get_security_events(db_session)
+    revocation_events = [
+        event
+        for event in events
+        if event.event_type == "session_revoked"
+    ]
+
+    assert len(revocation_events) == 1
+
+    revocation_event = revocation_events[0]
+    assert revocation_event.user_id == target_session.user_id
+    assert revocation_event.device_name == "Other Device"
+
     current_response = api_client.get(
         "/v1/auth/me",
         headers=bearer_headers(current_token),
     )
 
     assert current_response.status_code == 200
+
+
+def test_revoke_session_rolls_back_if_security_event_recording_fails(
+    api_client: TestClient,
+    registered_user: dict,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    current_token = login_user(
+        api_client,
+        device_name="Current Device",
+    )
+    target_token = login_user(
+        api_client,
+        device_name="Target Device",
+    )
+
+    target_session = db_session.scalar(
+        select(UserSession).where(
+            UserSession.token_hash == hash_access_token(target_token)
+        )
+    )
+
+    assert target_session is not None
+    assert target_session.revoked_at is None
+
+    def fail_recording_event(*args, **kwargs):
+        raise RuntimeError("Simulated security event storage failure.")
+
+    monkeypatch.setattr(
+        "zwaxo.identity.session_management.record_security_event",
+        fail_recording_event,
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Simulated security event storage failure",
+    ):
+        api_client.delete(
+            f"/v1/auth/sessions/{target_session.id}",
+            headers=bearer_headers(current_token),
+        )
+
+    db_session.expire_all()
+
+    target_session = db_session.scalar(
+        select(UserSession).where(
+            UserSession.token_hash == hash_access_token(target_token)
+        )
+    )
+
+    assert target_session is not None
+    assert target_session.revoked_at is None
+
+    revocation_events = [
+        event
+        for event in get_security_events(db_session)
+        if event.event_type == "session_revoked"
+    ]
+
+    assert revocation_events == []
+
+    target_response = api_client.get(
+        "/v1/auth/me",
+        headers=bearer_headers(target_token),
+    )
+
+    assert target_response.status_code == 200
 
 
 def test_revoked_session_token_cannot_be_used(
@@ -596,6 +772,19 @@ def test_cannot_revoke_another_users_session(
 
     db_session.refresh(owner_session)
     assert owner_session.revoked_at is None
+
+    owner_events = get_security_events(db_session)
+
+    assert len(owner_events) == 1
+    assert owner_events[0].event_type == "login_succeeded"
+
+    second_user_events = get_security_events(
+        db_session,
+        username="another_user",
+    )
+
+    assert len(second_user_events) == 1
+    assert second_user_events[0].event_type == "login_succeeded"
 
 
 def test_revoke_unknown_session_returns_not_found(

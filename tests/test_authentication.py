@@ -9,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 from zwaxo.database.models import (
     Base,
     User,
+    UserSecurityEvent,
     UserSession,
 )
 from zwaxo.identity.authentication import (
@@ -17,6 +18,7 @@ from zwaxo.identity.authentication import (
 )
 from zwaxo.identity.registration import register_user
 from zwaxo.identity.schemas import RegistrationRequest
+from zwaxo.identity.security_events import LOGIN_FAILED, LOGIN_SUCCEEDED
 from zwaxo.identity.tokens import hash_access_token
 
 
@@ -123,6 +125,97 @@ def test_login_creates_hashed_database_session(
     assert expiry > datetime.now(UTC)
 
 
+def test_successful_login_records_security_event(
+    db_session: Session,
+) -> None:
+    user = create_test_user(db_session)
+
+    authenticate_user(
+        db_session,
+        "test_user",
+        "Strong-Password-123!",
+        device_name="Windows Desktop",
+        ip_address="192.0.2.10",
+    )
+
+    events = db_session.scalars(
+        select(UserSecurityEvent).where(
+            UserSecurityEvent.user_id == user.id
+        )
+    ).all()
+
+    assert len(events) == 1
+
+    event = events[0]
+
+    assert event.event_type == LOGIN_SUCCEEDED
+    assert event.device_name == "Windows Desktop"
+    assert event.ip_address == "192.0.2.10"
+    assert event.created_at is not None
+
+
+def test_multiple_logins_record_one_event_per_login(
+    db_session: Session,
+) -> None:
+    user = create_test_user(db_session)
+
+    authenticate_user(
+        db_session,
+        "test_user",
+        "Strong-Password-123!",
+    )
+
+    authenticate_user(
+        db_session,
+        "test_user",
+        "Strong-Password-123!",
+    )
+
+    events = db_session.scalars(
+        select(UserSecurityEvent).where(
+            UserSecurityEvent.user_id == user.id,
+            UserSecurityEvent.event_type == LOGIN_SUCCEEDED,
+        )
+    ).all()
+
+    assert len(events) == 2
+
+
+def test_login_event_does_not_contain_access_token_or_password(
+    db_session: Session,
+) -> None:
+    user = create_test_user(db_session)
+    password = "Strong-Password-123!"
+
+    _, token, _ = authenticate_user(
+        db_session,
+        "test_user",
+        password,
+    )
+
+    event = db_session.scalar(
+        select(UserSecurityEvent).where(
+            UserSecurityEvent.user_id == user.id
+        )
+    )
+
+    assert event is not None
+
+    event_values = [
+        str(event.id),
+        str(event.user_id),
+        event.event_type,
+        event.ip_address or "",
+        event.device_name or "",
+        str(event.created_at),
+    ]
+
+    event_text = " ".join(event_values)
+
+    assert token not in event_text
+    assert password not in event_text
+
+
 def test_invalid_password_is_rejected(
     db_session: Session,
 ) -> None:
@@ -138,6 +231,34 @@ def test_invalid_password_is_rejected(
     assert db_session.scalar(select(UserSession)) is None
 
 
+def test_invalid_password_records_failed_login_event(
+    db_session: Session,
+) -> None:
+    user = create_test_user(db_session)
+
+    with pytest.raises(AuthenticationError):
+        authenticate_user(
+            db_session,
+            "test_user",
+            "Wrong-Password-123!",
+            device_name="Windows Desktop",
+            ip_address="192.0.2.20",
+        )
+
+    events = db_session.scalars(
+        select(UserSecurityEvent).where(
+            UserSecurityEvent.user_id == user.id
+        )
+    ).all()
+
+    assert len(events) == 1
+    assert events[0].event_type == LOGIN_FAILED
+    assert events[0].device_name == "Windows Desktop"
+    assert events[0].ip_address == "192.0.2.20"
+
+    assert db_session.scalar(select(UserSession)) is None
+
+
 def test_unknown_user_is_rejected(
     db_session: Session,
 ) -> None:
@@ -147,6 +268,23 @@ def test_unknown_user_is_rejected(
             "unknown_user",
             "Strong-Password-123!",
         )
+
+    assert db_session.scalar(select(UserSession)) is None
+
+
+def test_unknown_account_does_not_create_user_specific_event(
+    db_session: Session,
+) -> None:
+    with pytest.raises(AuthenticationError):
+        authenticate_user(
+            db_session,
+            "unknown_user",
+            "Wrong-Password-123!",
+        )
+
+    assert db_session.scalar(
+        select(UserSecurityEvent)
+    ) is None
 
     assert db_session.scalar(select(UserSession)) is None
 
@@ -165,6 +303,31 @@ def test_inactive_user_is_rejected(
             "Strong-Password-123!",
         )
 
+    assert db_session.scalar(select(UserSession)) is None
+
+
+def test_inactive_account_records_failed_login_event(
+    db_session: Session,
+) -> None:
+    user = create_test_user(db_session)
+    user.is_active = False
+    db_session.commit()
+
+    with pytest.raises(AuthenticationError):
+        authenticate_user(
+            db_session,
+            "test_user",
+            "Strong-Password-123!",
+        )
+
+    events = db_session.scalars(
+        select(UserSecurityEvent).where(
+            UserSecurityEvent.user_id == user.id
+        )
+    ).all()
+
+    assert len(events) == 1
+    assert events[0].event_type == LOGIN_FAILED
     assert db_session.scalar(select(UserSession)) is None
 
 
