@@ -12,6 +12,32 @@ from pydantic import (
 )
 
 
+def validate_password_strength(value: str) -> str:
+    """Enforce ZWAXO's shared password-strength policy."""
+
+    requirements = {
+        "uppercase letter": r"[A-Z]",
+        "lowercase letter": r"[a-z]",
+        "number": r"[0-9]",
+        "special character": r"[^A-Za-z0-9]",
+    }
+
+    missing = [
+        description
+        for description, pattern in requirements.items()
+        if not re.search(pattern, value)
+    ]
+
+    if missing:
+        raise ValueError(
+            "Password must contain at least one "
+            + ", ".join(missing)
+            + "."
+        )
+
+    return value
+
+
 class RegistrationRequest(BaseModel):
     username: Annotated[str, Field(min_length=3, max_length=30)]
     email: EmailStr
@@ -38,28 +64,8 @@ class RegistrationRequest(BaseModel):
 
     @field_validator("password")
     @classmethod
-    def validate_password_strength(cls, value: str) -> str:
-        requirements = {
-            "uppercase letter": r"[A-Z]",
-            "lowercase letter": r"[a-z]",
-            "number": r"[0-9]",
-            "special character": r"[^A-Za-z0-9]",
-        }
-
-        missing = [
-            description
-            for description, pattern in requirements.items()
-            if not re.search(pattern, value)
-        ]
-
-        if missing:
-            raise ValueError(
-                "Password must contain at least one "
-                + ", ".join(missing)
-                + "."
-            )
-
-        return value
+    def validate_password(cls, value: str) -> str:
+        return validate_password_strength(value)
 
     @field_validator("display_name")
     @classmethod
@@ -70,6 +76,22 @@ class RegistrationRequest(BaseModel):
             raise ValueError("Display name cannot be empty.")
 
         return value
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: Annotated[
+        str,
+        Field(min_length=1, max_length=128),
+    ]
+    new_password: Annotated[
+        str,
+        Field(min_length=12, max_length=23),
+    ]
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password(cls, value: str) -> str:
+        return validate_password_strength(value)
 
 
 class RegistrationResponse(BaseModel):

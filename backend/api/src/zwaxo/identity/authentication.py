@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 from zwaxo.core.config import get_settings
+from zwaxo.identity.credentials import UserCredential
 from zwaxo.identity.passwords import verify_password_and_update
 from zwaxo.identity.session import UserSession
 from zwaxo.identity.tokens import generate_access_token, hash_access_token
@@ -25,40 +26,52 @@ def authenticate_user(
 
     normalized_identifier = identifier.strip().lower()
 
-    user = db.scalar(
-        select(User).where(
-            or_(
-                func.lower(User.username) == normalized_identifier,
-                func.lower(User.email) == normalized_identifier,
+    try:
+        user = db.scalar(
+            select(User).where(
+                or_(
+                    func.lower(User.username) == normalized_identifier,
+                    func.lower(User.email) == normalized_identifier,
+                )
             )
         )
-    )
 
-    if user is None or user.credential is None:
-        raise AuthenticationError("Invalid username/email or password.")
+        if user is None or not user.is_active:
+            raise AuthenticationError(
+                "Invalid username/email or password."
+            )
 
-    if not user.is_active:
-        raise AuthenticationError("Invalid username/email or password.")
+        credential = db.scalar(
+            select(UserCredential)
+            .where(UserCredential.user_id == user.id)
+            .with_for_update()
+        )
 
-    verified, upgraded_hash = verify_password_and_update(
-        password,
-        user.credential.password_hash,
-    )
+        if credential is None:
+            raise AuthenticationError(
+                "Invalid username/email or password."
+            )
 
-    if not verified:
-        raise AuthenticationError("Invalid username/email or password.")
+        verified, upgraded_hash = verify_password_and_update(
+            password,
+            credential.password_hash,
+        )
 
-    settings = get_settings()
-    now = datetime.now(UTC)
-    expires_at = now + timedelta(
-        minutes=settings.access_token_expire_minutes
-    )
-    access_token = generate_access_token()
+        if not verified:
+            raise AuthenticationError(
+                "Invalid username/email or password."
+            )
 
-    try:
+        settings = get_settings()
+        now = datetime.now(UTC)
+        expires_at = now + timedelta(
+            minutes=settings.access_token_expire_minutes
+        )
+        access_token = generate_access_token()
+
         if upgraded_hash is not None:
-            user.credential.password_hash = upgraded_hash
-            user.credential.password_changed_at = now
+            credential.password_hash = upgraded_hash
+            credential.password_changed_at = now
 
         session = UserSession(
             user_id=user.id,
@@ -71,12 +84,12 @@ def authenticate_user(
         db.add(session)
         db.commit()
 
+        return (
+            user,
+            access_token,
+            settings.access_token_expire_minutes * 60,
+        )
+
     except Exception:
         db.rollback()
         raise
-
-    return (
-        user,
-        access_token,
-        settings.access_token_expire_minutes * 60,
-    )

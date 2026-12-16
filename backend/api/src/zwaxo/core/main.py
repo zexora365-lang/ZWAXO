@@ -14,6 +14,11 @@ from zwaxo.identity.dependencies import (
     get_current_session,
     get_current_user,
 )
+from zwaxo.identity.password_management import (
+    IncorrectCurrentPasswordError,
+    PasswordReuseError,
+    change_password,
+)
 from zwaxo.identity.registration import (
     RegistrationConflictError,
     register_user,
@@ -21,6 +26,7 @@ from zwaxo.identity.registration import (
 from zwaxo.identity.schemas import (
     AuthenticatedUserResponse,
     LoginRequest,
+    PasswordChangeRequest,
     RegistrationRequest,
     RegistrationResponse,
     SessionListResponse,
@@ -170,6 +176,37 @@ def get_authenticated_user(
     current_user: User = Depends(get_current_user),  # noqa: B008
 ) -> AuthenticatedUserResponse:
     return build_authenticated_user_response(current_user)
+
+
+@app.post(
+    "/v1/auth/password/change",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def update_password(
+    password_request: PasswordChangeRequest,
+    current_session: UserSession = Depends(get_current_session),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+) -> Response:
+    try:
+        change_password(
+            db=db,
+            user_id=current_session.user_id,
+            current_session=current_session,
+            current_password=password_request.current_password,
+            new_password=password_request.new_password,
+        )
+    except IncorrectCurrentPasswordError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect.",
+        ) from exc
+    except PasswordReuseError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must be different from the current password.",
+        ) from exc
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @app.post(
