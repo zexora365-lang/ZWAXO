@@ -25,6 +25,7 @@ from zwaxo.identity.dependencies import (
     get_current_session,
     get_current_user,
 )
+from zwaxo.identity.login_rate_limiter import LoginRateLimitExceeded
 from zwaxo.identity.password_management import (
     IncorrectCurrentPasswordError,
     PasswordReuseError,
@@ -127,7 +128,6 @@ def sanitize_validation_location(
             if part in safe_sections or part in SAFE_VALIDATION_FIELDS:
                 safe_location.append(part)
         elif isinstance(part, int) and not isinstance(part, bool):
-            # Numeric locations are not needed in public error responses.
             continue
 
     return safe_location
@@ -291,6 +291,12 @@ def login(
                 else None
             ),
         )
+    except LoginRateLimitExceeded as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many login attempts. Please try again later.",
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
     except AuthenticationError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
