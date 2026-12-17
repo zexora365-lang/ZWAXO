@@ -1,6 +1,7 @@
 
 from zwaxo.database.session import Base
 from zwaxo.identity.credentials import UserCredential
+from zwaxo.identity.external_identity import UserExternalIdentity
 from zwaxo.identity.login_rate_limit import LoginRateLimitBucket
 from zwaxo.identity.password_reset import PasswordResetToken
 from zwaxo.identity.password_reset_rate_limit import (
@@ -19,6 +20,7 @@ __all__ = [
     "PasswordResetToken",
     "User",
     "UserCredential",
+    "UserExternalIdentity",
     "UserPrivacy",
     "UserProfile",
     "UserSecurityEvent",

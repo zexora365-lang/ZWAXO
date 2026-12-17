@@ -10,6 +10,7 @@ def test_all_identity_and_user_tables_are_registered() -> None:
         "user_sessions",
         "user_profiles",
         "user_privacy",
+        "user_external_identities",
     }
 
     assert expected_tables.issubset(Base.metadata.tables.keys())
@@ -66,6 +67,7 @@ def test_identity_foreign_keys_cascade_on_user_deletion() -> None:
         "user_sessions",
         "user_profiles",
         "user_privacy",
+        "user_external_identities",
     ):
         table = Base.metadata.tables[table_name]
 
@@ -82,10 +84,33 @@ def test_identity_foreign_keys_cascade_on_user_deletion() -> None:
         )
 
 
+def test_external_identity_has_stable_provider_identity_constraint() -> None:
+    table = Base.metadata.tables["user_external_identities"]
+
+    unique_constraints = {
+        constraint.name: tuple(column.name for column in constraint.columns)
+        for constraint in table.constraints
+        if constraint.__class__.__name__ == "UniqueConstraint"
+    }
+
+    assert unique_constraints[
+        "uq_external_identity_provider_issuer_subject"
+    ] == ("provider", "issuer", "subject")
+
+
+def test_external_identity_email_is_optional() -> None:
+    columns = Base.metadata.tables["user_external_identities"].columns
+
+    assert columns["email"].nullable is True
+    assert columns["email_verified"].nullable is False
+
+
 def test_server_side_defaults_exist() -> None:
     users = Base.metadata.tables["users"]
     privacy = Base.metadata.tables["user_privacy"]
+    external_identities = Base.metadata.tables["user_external_identities"]
 
     assert users.c.is_active.server_default is not None
     assert privacy.c.profile_visibility.server_default is not None
     assert privacy.c.show_activity_status.server_default is not None
+    assert external_identities.c.email_verified.server_default is not None
