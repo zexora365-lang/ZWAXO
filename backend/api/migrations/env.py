@@ -3,7 +3,6 @@ from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
-
 from zwaxo.core.config import get_settings
 from zwaxo.database.models import Base
 

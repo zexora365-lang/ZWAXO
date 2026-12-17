@@ -2,6 +2,7 @@
 from zwaxo.database.session import Base
 from zwaxo.identity.credentials import UserCredential
 from zwaxo.identity.external_identity import UserExternalIdentity
+from zwaxo.identity.google_login_attempt import GoogleLoginAttempt
 from zwaxo.identity.login_rate_limit import LoginRateLimitBucket
 from zwaxo.identity.password_reset import PasswordResetToken
 from zwaxo.identity.password_reset_rate_limit import (
@@ -15,6 +16,7 @@ from zwaxo.users.profile import UserProfile
 
 __all__ = [
     "Base",
+    "GoogleLoginAttempt",
     "LoginRateLimitBucket",
     "PasswordResetRateLimitBucket",
     "PasswordResetToken",

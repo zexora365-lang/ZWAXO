@@ -1,5 +1,5 @@
 
-from sqlalchemy import ForeignKeyConstraint
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint, UniqueConstraint
 from zwaxo.database.models import Base
 
 
@@ -11,6 +11,7 @@ def test_all_identity_and_user_tables_are_registered() -> None:
         "user_profiles",
         "user_privacy",
         "user_external_identities",
+        "google_login_attempts",
     }
 
     assert expected_tables.issubset(Base.metadata.tables.keys())
@@ -90,7 +91,7 @@ def test_external_identity_has_stable_provider_identity_constraint() -> None:
     unique_constraints = {
         constraint.name: tuple(column.name for column in constraint.columns)
         for constraint in table.constraints
-        if constraint.__class__.__name__ == "UniqueConstraint"
+        if isinstance(constraint, UniqueConstraint)
     }
 
     assert unique_constraints[
@@ -105,12 +106,83 @@ def test_external_identity_email_is_optional() -> None:
     assert columns["email_verified"].nullable is False
 
 
+def test_google_login_attempt_has_required_security_columns() -> None:
+    columns = Base.metadata.tables["google_login_attempts"].columns
+
+    expected = {
+        "id",
+        "state_hash",
+        "nonce_hash",
+        "client_id",
+        "redirect_uri",
+        "code_challenge",
+        "code_challenge_method",
+        "expires_at",
+        "consumed_at",
+        "created_at",
+    }
+
+    assert expected.issubset(columns.keys())
+
+
+def test_google_login_attempt_state_hash_is_unique() -> None:
+    table = Base.metadata.tables["google_login_attempts"]
+
+    unique_constraints = {
+        tuple(column.name for column in constraint.columns)
+        for constraint in table.constraints
+        if isinstance(constraint, UniqueConstraint)
+    }
+
+    assert ("state_hash",) in unique_constraints
+
+
+def test_google_login_attempt_enforces_pkce_s256() -> None:
+    table = Base.metadata.tables["google_login_attempts"]
+
+    check_constraints = [
+        constraint
+        for constraint in table.constraints
+        if isinstance(constraint, CheckConstraint)
+    ]
+
+    assert any(
+        "code_challenge_method = 'S256'" in str(constraint.sqltext)
+        for constraint in check_constraints
+    )
+
+
+def test_google_login_attempt_enforces_security_hash_lengths() -> None:
+    table = Base.metadata.tables["google_login_attempts"]
+
+    check_constraints = {
+        constraint.name: str(constraint.sqltext)
+        for constraint in table.constraints
+        if isinstance(constraint, CheckConstraint)
+    }
+
+    assert (
+        check_constraints["ck_google_login_attempts_state_hash_length"]
+        == "length(state_hash) = 64"
+    )
+    assert (
+        check_constraints["ck_google_login_attempts_nonce_hash_length"]
+        == "length(nonce_hash) = 64"
+    )
+    assert (
+        check_constraints["ck_google_login_attempts_code_challenge_length"]
+        == "length(code_challenge) = 43"
+    )
+
+
 def test_server_side_defaults_exist() -> None:
     users = Base.metadata.tables["users"]
     privacy = Base.metadata.tables["user_privacy"]
     external_identities = Base.metadata.tables["user_external_identities"]
+    google_attempts = Base.metadata.tables["google_login_attempts"]
 
     assert users.c.is_active.server_default is not None
     assert privacy.c.profile_visibility.server_default is not None
     assert privacy.c.show_activity_status.server_default is not None
     assert external_identities.c.email_verified.server_default is not None
+    assert google_attempts.c.code_challenge_method.server_default is not None

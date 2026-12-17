@@ -1,7 +1,7 @@
 ﻿
 from functools import lru_cache
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -24,6 +24,15 @@ class Settings(BaseSettings):
         le=60,
     )
 
+    google_login_attempt_expire_seconds: int = Field(
+        default=300,
+        ge=60,
+        le=600,
+    )
+
+    google_oauth_client_ids: str = ""
+    google_oauth_redirect_uris: str = ""
+
     login_rate_limit_hmac_secret: SecretStr | None = None
     password_reset_rate_limit_hmac_secret: SecretStr | None = None
 
@@ -34,6 +43,43 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
     )
+
+    @field_validator(
+        "google_oauth_client_ids",
+        "google_oauth_redirect_uris",
+    )
+    @classmethod
+    def validate_google_allowlists(cls, value: str) -> str:
+        if not value.strip():
+            return ""
+
+        entries = [item.strip() for item in value.split(",")]
+
+        if any(not item for item in entries):
+            raise ValueError(
+                "Google allowlists must not contain empty entries."
+            )
+
+        if len(entries) != len(set(entries)):
+            raise ValueError(
+                "Google allowlists must not contain duplicates."
+            )
+
+        return ",".join(entries)
+
+    @property
+    def google_oauth_client_id_allowlist(self) -> tuple[str, ...]:
+        if not self.google_oauth_client_ids:
+            return ()
+
+        return tuple(self.google_oauth_client_ids.split(","))
+
+    @property
+    def google_oauth_redirect_uri_allowlist(self) -> tuple[str, ...]:
+        if not self.google_oauth_redirect_uris:
+            return ()
+
+        return tuple(self.google_oauth_redirect_uris.split(","))
 
     @model_validator(mode="after")
     def validate_production_security(self):
