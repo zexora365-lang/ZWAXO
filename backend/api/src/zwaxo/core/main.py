@@ -1,3 +1,4 @@
+
 import logging
 from uuid import UUID
 
@@ -33,10 +34,21 @@ from zwaxo.identity.google_login_attempt_service import (
     consume_google_login_attempt,
     create_google_login_attempt,
 )
+from zwaxo.identity.google_native_authentication import (
+    GoogleNativeAuthenticationError,
+    authenticate_google_native_login,
+)
+from zwaxo.identity.google_native_login_attempt_service import (
+    GoogleNativeLoginAttemptError,
+    create_google_native_login_attempt,
+)
 from zwaxo.identity.google_schemas import (
     GoogleLoginCompleteRequest,
     GoogleLoginStartRequest,
     GoogleLoginStartResponse,
+    GoogleNativeLoginCompleteRequest,
+    GoogleNativeLoginStartRequest,
+    GoogleNativeLoginStartResponse,
 )
 from zwaxo.identity.google_session import (
     GoogleSessionError,
@@ -124,6 +136,7 @@ SAFE_VALIDATION_FIELDS = {
     "authorization_code",
     "state",
     "code_verifier",
+    "id_token",
 }
 
 SAFE_VALIDATION_MESSAGES = {
@@ -258,6 +271,21 @@ def get_client_ip(request: Request) -> str:
         return request.client.host
 
     return "unknown"
+
+
+def ensure_google_native_login_configured() -> None:
+    """Reject native Google login when its OAuth clients are not configured."""
+
+    current_settings = get_settings()
+
+    if (
+        not current_settings.google_oauth_server_client_id
+        or not current_settings.google_oauth_android_client_ids
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Native Google authentication is not configured.",
+        )
 
 
 @app.get("/")
@@ -457,6 +485,95 @@ def google_login_complete(
             ip_address=get_client_ip(request),
         )
     except GoogleSessionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google authentication could not be completed.",
+        ) from exc
+
+    return TokenResponse(
+        access_token=access_token,
+        expires_in=expires_in,
+        user=build_authenticated_user_response(user),
+    )
+
+
+@app.post(
+    "/v1/auth/google/native/start",
+    response_model=GoogleNativeLoginStartResponse,
+)
+def google_native_login_start(
+    login_request: GoogleNativeLoginStartRequest,
+    request: Request,
+    db: Session = Depends(get_db),  # noqa: B008
+) -> GoogleNativeLoginStartResponse:
+    """Create a short-lived, one-time native Google login attempt."""
+
+    ensure_google_native_login_configured()
+
+    retry_after = consume_google_login_rate_limit(
+        db,
+        scope="google_native_start",
+        ip_address=get_client_ip(request),
+    )
+
+    if retry_after > 0:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many Google login attempts. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    try:
+        attempt = create_google_native_login_attempt(db)
+    except GoogleNativeLoginAttemptError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Native Google login request is invalid.",
+        ) from exc
+
+    return GoogleNativeLoginStartResponse(
+        attempt_id=attempt.attempt_id,
+        state=attempt.state,
+        nonce=attempt.nonce,
+        expires_at=attempt.expires_at,
+    )
+
+
+@app.post(
+    "/v1/auth/google/native/complete",
+    response_model=TokenResponse,
+)
+def google_native_login_complete(
+    login_request: GoogleNativeLoginCompleteRequest,
+    request: Request,
+    db: Session = Depends(get_db),  # noqa: B008
+) -> TokenResponse:
+    """Verify a native Google ID token and create a ZWAXO session."""
+
+    ensure_google_native_login_configured()
+
+    retry_after = consume_google_login_rate_limit(
+        db,
+        scope="google_native_complete",
+        ip_address=get_client_ip(request),
+    )
+
+    if retry_after > 0:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many Google login attempts. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    try:
+        user, access_token, expires_in = authenticate_google_native_login(
+            db,
+            id_token=login_request.id_token,
+            state=login_request.state,
+            device_name=login_request.device_name,
+            ip_address=get_client_ip(request),
+        )
+    except GoogleNativeAuthenticationError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Google authentication could not be completed.",

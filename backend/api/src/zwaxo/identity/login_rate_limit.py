@@ -1,3 +1,4 @@
+
 import uuid
 from datetime import datetime
 
@@ -26,7 +27,11 @@ class LoginRateLimitBucket(Base):
             name="uq_login_rate_limit_scope_key",
         ),
         CheckConstraint(
-            "scope IN ('ip', 'account', 'google_start', 'google_complete')",
+            "scope IN ("
+            "'ip', 'account', "
+            "'google_start', 'google_complete', "
+            "'google_native_start', 'google_native_complete'"
+            ")",
             name="ck_login_rate_limit_scope",
         ),
         CheckConstraint(
@@ -42,7 +47,7 @@ class LoginRateLimitBucket(Base):
     )
 
     scope: Mapped[str] = mapped_column(
-        String(16),
+        String(32),
         nullable=False,
     )
 

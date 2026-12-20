@@ -1,3 +1,4 @@
+
 import hashlib
 import hmac
 import ipaddress
@@ -20,6 +21,9 @@ ACCOUNT_ATTEMPT_LIMIT = 8
 
 GOOGLE_START_ATTEMPT_LIMIT = 20
 GOOGLE_COMPLETE_ATTEMPT_LIMIT = 10
+
+GOOGLE_NATIVE_START_ATTEMPT_LIMIT = 20
+GOOGLE_NATIVE_COMPLETE_ATTEMPT_LIMIT = 10
 
 
 class LoginRateLimitExceeded(Exception):
@@ -117,7 +121,9 @@ def check_login_rate_limit(
     retry_after = 0
 
     for bucket in blocked_buckets:
-        remaining = (_as_utc(bucket.blocked_until) - current_time).total_seconds()
+        remaining = (
+            _as_utc(bucket.blocked_until) - current_time
+        ).total_seconds()
 
         retry_after = max(retry_after, math.ceil(remaining))
 
@@ -319,9 +325,6 @@ def _consume_google_bucket(
     updated_row = db.execute(statement).one_or_none()
 
     if updated_row is None:
-        # The conditional upsert found an active block and did not
-        # modify the row. Read the block expiry after the upsert has
-        # resolved any concurrent conflicting write.
         blocked_until = db.scalar(
             select(model.blocked_until).where(
                 model.scope == scope,
@@ -336,7 +339,9 @@ def _consume_google_bucket(
     if blocked_until is None:
         return 0
 
-    remaining = (_as_utc(blocked_until) - _utc_now()).total_seconds()
+    remaining = (
+        _as_utc(blocked_until) - _utc_now()
+    ).total_seconds()
 
     return max(1, math.ceil(remaining)) if remaining > 0 else 0
 
@@ -347,15 +352,13 @@ def consume_google_login_rate_limit(
     scope: str,
     ip_address: str,
 ) -> int:
-    """Atomically record a Google login request and return its retry delay.
-
-    A positive result means the request must be rejected with HTTP 429.
-    The counter is committed before the caller processes the request.
-    """
+    """Atomically record a Google login request and return its retry delay."""
 
     limits = {
         "google_start": GOOGLE_START_ATTEMPT_LIMIT,
         "google_complete": GOOGLE_COMPLETE_ATTEMPT_LIMIT,
+        "google_native_start": GOOGLE_NATIVE_START_ATTEMPT_LIMIT,
+        "google_native_complete": GOOGLE_NATIVE_COMPLETE_ATTEMPT_LIMIT,
     }
 
     attempt_limit = limits.get(scope)

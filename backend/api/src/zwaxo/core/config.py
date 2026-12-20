@@ -1,4 +1,5 @@
-﻿import json
+﻿
+import json
 from functools import lru_cache
 from typing import Any
 
@@ -54,6 +55,9 @@ class Settings(BaseSettings):
     google_oauth_web_client_id: str = ""
     google_oauth_web_client_secret: SecretStr | None = None
 
+    google_oauth_server_client_id: str = ""
+    google_oauth_android_client_ids: str = ""
+
     login_rate_limit_hmac_secret: SecretStr | None = None
     password_reset_rate_limit_hmac_secret: SecretStr | None = None
 
@@ -68,6 +72,7 @@ class Settings(BaseSettings):
     @field_validator(
         "google_oauth_client_ids",
         "google_oauth_redirect_uris",
+        "google_oauth_android_client_ids",
     )
     @classmethod
     def validate_google_allowlists(cls, value: str) -> str:
@@ -88,9 +93,12 @@ class Settings(BaseSettings):
 
         return ",".join(entries)
 
-    @field_validator("google_oauth_web_client_id")
+    @field_validator(
+        "google_oauth_web_client_id",
+        "google_oauth_server_client_id",
+    )
     @classmethod
-    def normalize_google_web_client_id(cls, value: str) -> str:
+    def normalize_google_client_id(cls, value: str) -> str:
         return value.strip()
 
     @field_validator("google_oauth_client_redirect_pairs")
@@ -174,6 +182,15 @@ class Settings(BaseSettings):
         return tuple(self.google_oauth_redirect_uris.split(","))
 
     @property
+    def google_oauth_android_client_id_allowlist(
+        self,
+    ) -> tuple[str, ...]:
+        if not self.google_oauth_android_client_ids:
+            return ()
+
+        return tuple(self.google_oauth_android_client_ids.split(","))
+
+    @property
     def google_oauth_client_redirect_allowlist(
         self,
     ) -> tuple[tuple[str, str], ...]:
@@ -234,6 +251,28 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "Google web client secret must not be empty."
                 )
+
+        return self
+
+    @model_validator(mode="after")
+    def validate_google_native_client_configuration(self):
+        server_client_id = self.google_oauth_server_client_id
+        android_client_ids = self.google_oauth_android_client_id_allowlist
+
+        if bool(server_client_id) != bool(android_client_ids):
+            raise ValueError(
+                "Google native server client ID and Android client IDs "
+                "must be configured together."
+            )
+
+        if (
+            server_client_id
+            and server_client_id not in self.google_oauth_client_id_allowlist
+        ):
+            raise ValueError(
+                "Google native server client ID must exist in the "
+                "approved client allowlist."
+            )
 
         return self
 

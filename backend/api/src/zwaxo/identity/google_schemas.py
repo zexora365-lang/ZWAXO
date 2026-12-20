@@ -1,5 +1,7 @@
+
 from datetime import datetime
 from typing import Annotated
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -63,6 +65,40 @@ class GoogleLoginCompleteRequest(BaseModel):
             min_length=43,
             max_length=128,
             pattern=r"^[A-Za-z0-9._~-]+$",
+        ),
+    ]
+
+    device_name: Annotated[
+        str | None,
+        Field(max_length=255),
+    ] = None
+
+
+class GoogleNativeLoginStartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class GoogleNativeLoginStartResponse(BaseModel):
+    attempt_id: UUID
+    state: str
+    nonce: str
+    expires_at: datetime
+
+
+class GoogleNativeLoginCompleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id_token: Annotated[
+        str,
+        Field(min_length=1, max_length=8192),
+    ]
+
+    state: Annotated[
+        str,
+        Field(
+            min_length=43,
+            max_length=128,
+            pattern=r"^[A-Za-z0-9_-]+$",
         ),
     ]
 
