@@ -1,4 +1,3 @@
-
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, update
@@ -71,9 +70,7 @@ def request_password_reset(
         user_id=user.id,
         token_hash=hash_password_reset_token(raw_token),
         expires_at=now
-        + timedelta(
-            minutes=settings.password_reset_token_expire_minutes
-        ),
+        + timedelta(minutes=settings.password_reset_token_expire_minutes),
     )
 
     try:
@@ -159,9 +156,7 @@ def confirm_password_reset(
             )
 
         user = db.scalar(
-            select(User)
-            .where(User.id == consumed_user_id)
-            .with_for_update()
+            select(User).where(User.id == consumed_user_id).with_for_update()
         )
 
         if user is None or not user.is_active:

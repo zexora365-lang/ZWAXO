@@ -1,4 +1,3 @@
-
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -42,9 +41,7 @@ def change_password(
 
     try:
         if current_session.user_id != user_id:
-            raise ValueError(
-                "The current session does not belong to this user."
-            )
+            raise ValueError("The current session does not belong to this user.")
 
         credential = db.scalar(
             select(UserCredential)
@@ -53,9 +50,7 @@ def change_password(
         )
 
         if credential is None:
-            raise RuntimeError(
-                "Authenticated user has no password credential."
-            )
+            raise RuntimeError("Authenticated user has no password credential.")
 
         if not verify_password(
             current_password,

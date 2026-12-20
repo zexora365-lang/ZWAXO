@@ -1,4 +1,3 @@
-
 import pytest
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.exc import IntegrityError
@@ -274,9 +273,7 @@ def test_duplicate_username_is_rejected_without_creating_account(
         )
 
     assert len(db_session.scalars(select(User)).all()) == 1
-    assert db_session.scalars(
-        select(UserExternalIdentity)
-    ).all() == []
+    assert db_session.scalars(select(UserExternalIdentity)).all() == []
 
 
 def test_duplicate_email_is_rejected_without_linking_identity(
@@ -300,9 +297,7 @@ def test_duplicate_email_is_rejected_without_linking_identity(
         )
 
     assert len(db_session.scalars(select(User)).all()) == 1
-    assert db_session.scalars(
-        select(UserExternalIdentity)
-    ).all() == []
+    assert db_session.scalars(select(UserExternalIdentity)).all() == []
 
 
 def test_duplicate_external_identity_is_rejected(
@@ -326,9 +321,7 @@ def test_duplicate_external_identity_is_rejected(
         )
 
     assert len(db_session.scalars(select(User)).all()) == 1
-    assert len(
-        db_session.scalars(select(UserExternalIdentity)).all()
-    ) == 1
+    assert len(db_session.scalars(select(UserExternalIdentity)).all()) == 1
 
 
 @pytest.mark.parametrize(
@@ -432,9 +425,7 @@ def test_external_identity_conflict_rolls_back_account_records(
     assert len(db_session.scalars(select(User)).all()) == 1
     assert len(db_session.scalars(select(UserProfile)).all()) == 1
     assert len(db_session.scalars(select(UserPrivacy)).all()) == 1
-    assert len(
-        db_session.scalars(select(UserExternalIdentity)).all()
-    ) == 1
+    assert len(db_session.scalars(select(UserExternalIdentity)).all()) == 1
     assert db_session.scalars(select(UserCredential)).all() == []
 
 
@@ -477,6 +468,4 @@ def test_external_identity_database_constraint_prevents_duplicates(
 
     db_session.rollback()
 
-    assert len(
-        db_session.scalars(select(UserExternalIdentity)).all()
-    ) == 1
+    assert len(db_session.scalars(select(UserExternalIdentity)).all()) == 1

@@ -1,4 +1,3 @@
-
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -55,9 +54,7 @@ def db_session(monkeypatch):
 def get_buckets(db_session: Session):
     return list(
         db_session.scalars(
-            select(LoginRateLimitBucket).order_by(
-                LoginRateLimitBucket.scope
-            )
+            select(LoginRateLimitBucket).order_by(LoginRateLimitBucket.scope)
         ).all()
     )
 
@@ -88,9 +85,7 @@ def test_identifiers_are_normalized_before_hashing(db_session):
     db_session.commit()
 
     bucket = db_session.scalar(
-        select(LoginRateLimitBucket).where(
-            LoginRateLimitBucket.scope == "account"
-        )
+        select(LoginRateLimitBucket).where(LoginRateLimitBucket.scope == "account")
     )
 
     assert bucket is not None
@@ -111,8 +106,7 @@ def test_raw_identifiers_are_not_stored(db_session):
     buckets = get_buckets(db_session)
 
     assert all(
-        identifier not in bucket.key_hash
-        and ip_address not in bucket.key_hash
+        identifier not in bucket.key_hash and ip_address not in bucket.key_hash
         for bucket in buckets
     )
 
@@ -128,9 +122,7 @@ def test_account_attempts_increment(db_session):
     db_session.commit()
 
     bucket = db_session.scalar(
-        select(LoginRateLimitBucket).where(
-            LoginRateLimitBucket.scope == "account"
-        )
+        select(LoginRateLimitBucket).where(LoginRateLimitBucket.scope == "account")
     )
 
     assert bucket is not None
@@ -154,9 +146,7 @@ def test_account_limit_blocks_after_configured_failures(db_session):
             ip_address=None,
         )
 
-    assert 1 <= exc_info.value.retry_after <= int(
-        BLOCK_DURATION.total_seconds()
-    )
+    assert 1 <= exc_info.value.retry_after <= int(BLOCK_DURATION.total_seconds())
 
 
 def test_ip_limit_blocks_requests_from_same_ip(db_session):
@@ -178,11 +168,7 @@ def test_ip_limit_blocks_requests_from_same_ip(db_session):
 
 
 def test_expired_window_resets_attempt_counter(db_session):
-    old_time = (
-        datetime.now(UTC)
-        - WINDOW_DURATION
-        - timedelta(seconds=1)
-    )
+    old_time = datetime.now(UTC) - WINDOW_DURATION - timedelta(seconds=1)
 
     record_login_failure(
         db_session,
@@ -200,9 +186,7 @@ def test_expired_window_resets_attempt_counter(db_session):
     db_session.commit()
 
     bucket = db_session.scalar(
-        select(LoginRateLimitBucket).where(
-            LoginRateLimitBucket.scope == "account"
-        )
+        select(LoginRateLimitBucket).where(LoginRateLimitBucket.scope == "account")
     )
 
     assert bucket is not None

@@ -1,4 +1,3 @@
-﻿
 import logging
 from uuid import UUID
 
@@ -25,7 +24,28 @@ from zwaxo.identity.dependencies import (
     get_current_session,
     get_current_user,
 )
-from zwaxo.identity.login_rate_limiter import LoginRateLimitExceeded
+from zwaxo.identity.google_authentication import (
+    GoogleAuthenticationError,
+    authenticate_google_identity,
+)
+from zwaxo.identity.google_login_attempt_service import (
+    GoogleLoginAttemptError,
+    consume_google_login_attempt,
+    create_google_login_attempt,
+)
+from zwaxo.identity.google_schemas import (
+    GoogleLoginCompleteRequest,
+    GoogleLoginStartRequest,
+    GoogleLoginStartResponse,
+)
+from zwaxo.identity.google_session import (
+    GoogleSessionError,
+    create_google_session,
+)
+from zwaxo.identity.login_rate_limiter import (
+    LoginRateLimitExceeded,
+    consume_google_login_rate_limit,
+)
 from zwaxo.identity.password_management import (
     IncorrectCurrentPasswordError,
     PasswordReuseError,
@@ -98,6 +118,12 @@ SAFE_VALIDATION_FIELDS = {
     "limit",
     "offset",
     "token",
+    "client_id",
+    "redirect_uri",
+    "code_challenge",
+    "authorization_code",
+    "state",
+    "code_verifier",
 }
 
 SAFE_VALIDATION_MESSAGES = {
@@ -166,9 +192,7 @@ async def request_validation_exception_handler(
         if error_type not in SAFE_VALIDATION_TYPES:
             error_type = "invalid_value"
 
-        location = sanitize_validation_location(
-            error.get("loc", ())
-        )
+        location = sanitize_validation_location(error.get("loc", ()))
 
         sanitized_errors.append(
             {
@@ -194,15 +218,11 @@ async def unexpected_exception_handler(
 ) -> JSONResponse:
     """Hide unexpected internal errors from API clients."""
 
-    logger.exception(
-        "Unhandled API exception during request processing."
-    )
+    logger.exception("Unhandled API exception during request processing.")
 
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        content={
-            "detail": "An unexpected server error occurred."
-        },
+        content={"detail": "An unexpected server error occurred."},
     )
 
 
@@ -334,6 +354,121 @@ def login(
     )
 
 
+@app.post(
+    "/v1/auth/google/start",
+    response_model=GoogleLoginStartResponse,
+)
+def google_login_start(
+    login_request: GoogleLoginStartRequest,
+    request: Request,
+    db: Session = Depends(get_db),  # noqa: B008
+) -> GoogleLoginStartResponse:
+    """Create a rate-limited, short-lived Google login attempt."""
+
+    retry_after = consume_google_login_rate_limit(
+        db,
+        scope="google_start",
+        ip_address=get_client_ip(request),
+    )
+
+    if retry_after > 0:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many Google login attempts. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    try:
+        attempt = create_google_login_attempt(
+            db,
+            client_id=login_request.client_id,
+            redirect_uri=login_request.redirect_uri,
+            code_challenge=login_request.code_challenge,
+        )
+    except GoogleLoginAttemptError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Google login request is invalid.",
+        ) from exc
+
+    return GoogleLoginStartResponse(
+        attempt_id=str(attempt.attempt_id),
+        state=attempt.state,
+        nonce=attempt.nonce,
+        expires_at=attempt.expires_at,
+    )
+
+
+@app.post(
+    "/v1/auth/google/complete",
+    response_model=TokenResponse,
+)
+def google_login_complete(
+    login_request: GoogleLoginCompleteRequest,
+    request: Request,
+    db: Session = Depends(get_db),  # noqa: B008
+) -> TokenResponse:
+    """Complete Google authentication and create a ZWAXO session."""
+
+    retry_after = consume_google_login_rate_limit(
+        db,
+        scope="google_complete",
+        ip_address=get_client_ip(request),
+    )
+
+    if retry_after > 0:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many Google login attempts. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    try:
+        attempt = consume_google_login_attempt(
+            db,
+            state=login_request.state,
+            client_id=login_request.client_id,
+            redirect_uri=login_request.redirect_uri,
+            code_verifier=login_request.code_verifier,
+        )
+    except GoogleLoginAttemptError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Google login attempt is invalid or expired.",
+        ) from exc
+
+    try:
+        identity = authenticate_google_identity(
+            login_request.authorization_code,
+            attempt=attempt,
+            code_verifier=login_request.code_verifier,
+        )
+    except GoogleAuthenticationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google authentication could not be completed.",
+        ) from exc
+
+    try:
+        user, access_token, expires_in = create_google_session(
+            db,
+            identity=identity,
+            device_name=login_request.device_name,
+            ip_address=get_client_ip(request),
+        )
+    except GoogleSessionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google authentication could not be completed.",
+        ) from exc
+
+    return TokenResponse(
+        access_token=access_token,
+        expires_in=expires_in,
+        user=build_authenticated_user_response(user),
+    )
+
+
 @app.get(
     "/v1/auth/me",
     response_model=AuthenticatedUserResponse,
@@ -396,7 +531,6 @@ def request_password_reset_endpoint(
             ip_address=ip_address,
         )
 
-        # Persist the attempt before deciding whether to return 429.
         db.commit()
 
     except Exception:
@@ -417,14 +551,11 @@ def request_password_reset_endpoint(
             email_sender=email_sender,
         )
     except PasswordResetEmailDeliveryError:
-        # Keep the public response identical for eligible and
-        # ineligible accounts. Do not expose provider configuration.
         pass
 
     return {
         "detail": (
-            "If an eligible account exists, password-reset "
-            "instructions will be sent."
+            "If an eligible account exists, password-reset instructions will be sent."
         )
     }
 
@@ -446,7 +577,6 @@ def confirm_password_reset_endpoint(
             ip_address=ip_address,
         )
 
-        # Persist the attempt before deciding whether to return 429.
         db.commit()
 
     except Exception:
@@ -509,8 +639,7 @@ def get_sessions(
 
     return SessionListResponse(
         sessions=[
-            build_session_response(session, current_session.id)
-            for session in sessions
+            build_session_response(session, current_session.id) for session in sessions
         ]
     )
 

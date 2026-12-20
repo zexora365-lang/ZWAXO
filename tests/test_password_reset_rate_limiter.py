@@ -1,4 +1,3 @@
-
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -146,8 +145,7 @@ def test_raw_email_and_ip_are_not_stored(db_session):
     buckets = get_buckets(db_session)
 
     assert all(
-        email not in bucket.key_hash
-        and ip_address not in bucket.key_hash
+        email not in bucket.key_hash and ip_address not in bucket.key_hash
         for bucket in buckets
     )
 
@@ -241,11 +239,7 @@ def test_confirmation_attempts_use_independent_ip_bucket(db_session):
 
 
 def test_expired_request_window_resets_counter(db_session):
-    old_time = (
-        datetime.now(UTC)
-        - REQUEST_WINDOW
-        - timedelta(seconds=1)
-    )
+    old_time = datetime.now(UTC) - REQUEST_WINDOW - timedelta(seconds=1)
 
     record_password_reset_request(
         db_session,
@@ -326,9 +320,7 @@ def test_different_emails_have_independent_request_buckets(db_session):
     db_session.commit()
 
     email_buckets = [
-        bucket
-        for bucket in get_buckets(db_session)
-        if bucket.scope == "request_email"
+        bucket for bucket in get_buckets(db_session) if bucket.scope == "request_email"
     ]
 
     assert len(email_buckets) == 2

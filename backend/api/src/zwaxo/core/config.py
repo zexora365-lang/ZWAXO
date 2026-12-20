@@ -1,8 +1,25 @@
-﻿
+﻿import json
 from functools import lru_cache
+from typing import Any
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _reject_duplicate_json_keys(
+    pairs: list[tuple[str, Any]],
+) -> dict[str, Any]:
+    """Reject duplicate keys in JSON objects."""
+
+    result: dict[str, Any] = {}
+
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON object keys are not allowed.")
+
+        result[key] = value
+
+    return result
 
 
 class Settings(BaseSettings):
@@ -32,6 +49,10 @@ class Settings(BaseSettings):
 
     google_oauth_client_ids: str = ""
     google_oauth_redirect_uris: str = ""
+    google_oauth_client_redirect_pairs: str = ""
+
+    google_oauth_web_client_id: str = ""
+    google_oauth_web_client_secret: SecretStr | None = None
 
     login_rate_limit_hmac_secret: SecretStr | None = None
     password_reset_rate_limit_hmac_secret: SecretStr | None = None
@@ -67,6 +88,77 @@ class Settings(BaseSettings):
 
         return ",".join(entries)
 
+    @field_validator("google_oauth_web_client_id")
+    @classmethod
+    def normalize_google_web_client_id(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("google_oauth_client_redirect_pairs")
+    @classmethod
+    def validate_google_client_redirect_pairs(
+        cls,
+        value: str,
+    ) -> str:
+        if not value.strip():
+            return ""
+
+        try:
+            pairs = json.loads(
+                value,
+                object_pairs_hook=_reject_duplicate_json_keys,
+            )
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            raise ValueError(
+                "Google client redirect pairs must be valid JSON "
+                "without duplicate object keys."
+            ) from exc
+
+        if not isinstance(pairs, dict) or not pairs:
+            raise ValueError(
+                "Google client redirect pairs must be a non-empty JSON object."
+            )
+
+        normalized: dict[str, list[str]] = {}
+
+        for client_id, redirect_uris in pairs.items():
+            if (
+                not isinstance(client_id, str)
+                or not client_id.strip()
+                or client_id != client_id.strip()
+            ):
+                raise ValueError(
+                    "Google client IDs in redirect pairs must be "
+                    "non-empty and trimmed."
+                )
+
+            if not isinstance(redirect_uris, list) or not redirect_uris:
+                raise ValueError(
+                    "Every Google client must have at least one redirect URI."
+                )
+
+            if any(
+                not isinstance(uri, str)
+                or not uri.strip()
+                or uri != uri.strip()
+                for uri in redirect_uris
+            ):
+                raise ValueError(
+                    "Google redirect URIs must be non-empty trimmed strings."
+                )
+
+            if len(redirect_uris) != len(set(redirect_uris)):
+                raise ValueError(
+                    "Google client redirect pairs must not contain duplicates."
+                )
+
+            normalized[client_id] = redirect_uris
+
+        return json.dumps(
+            normalized,
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+
     @property
     def google_oauth_client_id_allowlist(self) -> tuple[str, ...]:
         if not self.google_oauth_client_ids:
@@ -80,6 +172,70 @@ class Settings(BaseSettings):
             return ()
 
         return tuple(self.google_oauth_redirect_uris.split(","))
+
+    @property
+    def google_oauth_client_redirect_allowlist(
+        self,
+    ) -> tuple[tuple[str, str], ...]:
+        if not self.google_oauth_client_redirect_pairs:
+            return ()
+
+        pairs = json.loads(self.google_oauth_client_redirect_pairs)
+
+        return tuple(
+            (client_id, redirect_uri)
+            for client_id, redirect_uris in pairs.items()
+            for redirect_uri in redirect_uris
+        )
+
+    @model_validator(mode="after")
+    def validate_google_client_redirect_configuration(self):
+        pairs = self.google_oauth_client_redirect_allowlist
+
+        if pairs:
+            allowed_clients = set(self.google_oauth_client_id_allowlist)
+            allowed_redirects = set(self.google_oauth_redirect_uri_allowlist)
+
+            for client_id, redirect_uri in pairs:
+                if client_id not in allowed_clients:
+                    raise ValueError(
+                        "Google redirect pair references an unapproved client."
+                    )
+
+                if redirect_uri not in allowed_redirects:
+                    raise ValueError(
+                        "Google redirect pair references an unapproved redirect URI."
+                    )
+
+        return self
+
+    @model_validator(mode="after")
+    def validate_google_web_client_configuration(self):
+        web_client_id = self.google_oauth_web_client_id
+        web_client_secret = self.google_oauth_web_client_secret
+
+        if bool(web_client_id) != (web_client_secret is not None):
+            raise ValueError(
+                "Google web client ID and client secret must be configured together."
+            )
+
+        if (
+            web_client_id
+            and web_client_id not in self.google_oauth_client_id_allowlist
+        ):
+            raise ValueError(
+                "Google web client ID must exist in the approved client allowlist."
+            )
+
+        if web_client_secret is not None:
+            secret_value = web_client_secret.get_secret_value()
+
+            if not secret_value.strip():
+                raise ValueError(
+                    "Google web client secret must not be empty."
+                )
+
+        return self
 
     @model_validator(mode="after")
     def validate_production_security(self):

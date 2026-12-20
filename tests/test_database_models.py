@@ -1,4 +1,3 @@
-
 from sqlalchemy import CheckConstraint, ForeignKeyConstraint, UniqueConstraint
 from zwaxo.database.models import Base
 
@@ -94,9 +93,11 @@ def test_external_identity_has_stable_provider_identity_constraint() -> None:
         if isinstance(constraint, UniqueConstraint)
     }
 
-    assert unique_constraints[
-        "uq_external_identity_provider_issuer_subject"
-    ] == ("provider", "issuer", "subject")
+    assert unique_constraints["uq_external_identity_provider_issuer_subject"] == (
+        "provider",
+        "issuer",
+        "subject",
+    )
 
 
 def test_external_identity_email_is_optional() -> None:

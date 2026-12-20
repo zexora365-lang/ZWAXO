@@ -1,6 +1,7 @@
-
+import hashlib
 import hmac
 import math
+import re
 from typing import Any
 
 from google.auth.exceptions import GoogleAuthError
@@ -12,6 +13,7 @@ from zwaxo.identity.account_provisioning import ExternalIdentityData
 
 GOOGLE_PROVIDER = "google"
 GOOGLE_ISSUER = "https://accounts.google.com"
+NONCE_HASH_PATTERN = re.compile(r"^[a-f0-9]{64}$")
 
 
 class GoogleIdentityVerificationError(Exception):
@@ -30,39 +32,49 @@ def _is_valid_numeric_date(value: Any) -> bool:
         return False
 
 
+def _fail() -> None:
+    """Raise a generic verification error without exposing token details."""
+
+    raise GoogleIdentityVerificationError("Google identity verification failed.")
+
+
 def verify_google_id_token(
     token: str,
     *,
-    expected_nonce: str,
+    expected_client_id: str,
+    expected_nonce_hash: str,
 ) -> ExternalIdentityData:
-    """Verify a Google ID token and return trusted identity claims."""
+    """Verify a Google ID token against one consumed login attempt."""
 
     settings = get_settings()
-    allowed_client_ids = list(
-        settings.google_oauth_client_id_allowlist
-    )
+    allowed_client_ids = settings.google_oauth_client_id_allowlist
 
     if not allowed_client_ids:
         raise GoogleIdentityVerificationError(
             "Google authentication is not configured."
         )
 
-    if not isinstance(token, str) or not token.strip():
-        raise GoogleIdentityVerificationError(
-            "Google identity verification failed."
-        )
+    if (
+        not isinstance(expected_client_id, str)
+        or not expected_client_id.strip()
+        or expected_client_id not in allowed_client_ids
+    ):
+        _fail()
 
-    if not isinstance(expected_nonce, str) or not expected_nonce:
-        raise GoogleIdentityVerificationError(
-            "Google identity verification failed."
-        )
+    if not isinstance(token, str) or not token.strip():
+        _fail()
+
+    if not isinstance(expected_nonce_hash, str) or not NONCE_HASH_PATTERN.fullmatch(
+        expected_nonce_hash
+    ):
+        _fail()
 
     try:
         claims: dict[str, Any] = dict(
             id_token.verify_oauth2_token(
                 token,
                 Request(),
-                audience=allowed_client_ids,
+                audience=expected_client_id,
             )
         )
     except (
@@ -71,9 +83,7 @@ def verify_google_id_token(
         TypeError,
         RequestException,
     ):
-        raise GoogleIdentityVerificationError(
-            "Google identity verification failed."
-        ) from None
+        _fail()
 
     issuer = claims.get("iss")
     subject = claims.get("sub")
@@ -89,55 +99,38 @@ def verify_google_id_token(
         GOOGLE_ISSUER,
         "accounts.google.com",
     }:
-        raise GoogleIdentityVerificationError(
-            "Google identity verification failed."
-        )
+        _fail()
 
-    if not isinstance(subject, str) or not subject.strip():
-        raise GoogleIdentityVerificationError(
-            "Google identity verification failed."
-        )
+    if not isinstance(subject, str) or not subject.strip() or len(subject) > 255:
+        _fail()
 
-    if len(subject) > 255:
-        raise GoogleIdentityVerificationError(
-            "Google identity verification failed."
-        )
+    # The token must belong to the exact client used by this login attempt.
+    if not isinstance(audience, str) or audience != expected_client_id:
+        _fail()
 
-    # This implementation intentionally accepts one audience only.
-    if (
-        not isinstance(audience, str)
-        or audience not in allowed_client_ids
-    ):
-        raise GoogleIdentityVerificationError(
-            "Google identity verification failed."
-        )
-
-    # If azp is supplied, it must identify the same approved client.
+    # If Google's token includes azp, it must identify the same client.
     if authorized_party is not None and (
-        not isinstance(authorized_party, str)
-        or authorized_party != audience
-        or authorized_party not in allowed_client_ids
+        not isinstance(authorized_party, str) or authorized_party != expected_client_id
     ):
-        raise GoogleIdentityVerificationError(
-            "Google identity verification failed."
-        )
+        _fail()
 
     if (
         not _is_valid_numeric_date(issued_at)
         or not _is_valid_numeric_date(expires_at)
         or expires_at <= issued_at
     ):
-        raise GoogleIdentityVerificationError(
-            "Google identity verification failed."
-        )
+        _fail()
 
-    if not isinstance(nonce, str) or not hmac.compare_digest(
-        nonce,
-        expected_nonce,
+    if not isinstance(nonce, str) or not nonce:
+        _fail()
+
+    actual_nonce_hash = hashlib.sha256(nonce.encode("utf-8")).hexdigest()
+
+    if not hmac.compare_digest(
+        actual_nonce_hash,
+        expected_nonce_hash,
     ):
-        raise GoogleIdentityVerificationError(
-            "Google identity verification failed."
-        )
+        _fail()
 
     if email_verified is not True:
         raise GoogleIdentityVerificationError(
@@ -145,16 +138,12 @@ def verify_google_id_token(
         )
 
     if not isinstance(email, str) or not email.strip():
-        raise GoogleIdentityVerificationError(
-            "Google identity verification failed."
-        )
+        _fail()
 
     normalized_email = email.strip().lower()
 
     if len(normalized_email) > 255:
-        raise GoogleIdentityVerificationError(
-            "Google identity verification failed."
-        )
+        _fail()
 
     return ExternalIdentityData(
         provider=GOOGLE_PROVIDER,

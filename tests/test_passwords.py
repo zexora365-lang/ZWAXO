@@ -1,4 +1,3 @@
-
 from pwdlib import PasswordHash
 from pwdlib.hashers.argon2 import Argon2Hasher
 from zwaxo.identity.passwords import (
@@ -78,10 +77,13 @@ def test_weak_legacy_hash_is_upgraded() -> None:
 
 
 def test_malformed_hash_is_rejected_safely() -> None:
-    assert verify_password(
-        "Strong-Password-123!",
-        "not-a-valid-password-hash",
-    ) is False
+    assert (
+        verify_password(
+            "Strong-Password-123!",
+            "not-a-valid-password-hash",
+        )
+        is False
+    )
 
     verified, updated_hash = verify_password_and_update(
         "Strong-Password-123!",

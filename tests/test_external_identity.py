@@ -1,4 +1,3 @@
-
 import pytest
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.exc import IntegrityError
@@ -144,9 +143,7 @@ def test_same_external_identity_cannot_belong_to_two_users(
 
     db_session.rollback()
 
-    identities = db_session.scalars(
-        select(UserExternalIdentity)
-    ).all()
+    identities = db_session.scalars(select(UserExternalIdentity)).all()
 
     assert len(identities) == 1
     assert identities[0].user_id == first_user.id
@@ -177,9 +174,7 @@ def test_different_google_subjects_can_belong_to_same_user(
     db_session.commit()
 
     identities = db_session.scalars(
-        select(UserExternalIdentity).where(
-            UserExternalIdentity.user_id == user.id
-        )
+        select(UserExternalIdentity).where(UserExternalIdentity.user_id == user.id)
     ).all()
 
     assert len(identities) == 2

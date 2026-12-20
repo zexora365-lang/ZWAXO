@@ -1,4 +1,3 @@
-
 import hashlib
 import hmac
 import ipaddress
@@ -18,6 +17,9 @@ BLOCK_DURATION = timedelta(minutes=1)
 
 IP_ATTEMPT_LIMIT = 20
 ACCOUNT_ATTEMPT_LIMIT = 8
+
+GOOGLE_START_ATTEMPT_LIMIT = 20
+GOOGLE_COMPLETE_ATTEMPT_LIMIT = 10
 
 
 class LoginRateLimitExceeded(Exception):
@@ -48,9 +50,7 @@ def _key_hash(scope: str, value: str) -> str:
     secret = settings.login_rate_limit_hmac_secret
 
     if secret is None:
-        raise RuntimeError(
-            "Login rate-limit HMAC secret is not configured."
-        )
+        raise RuntimeError("Login rate-limit HMAC secret is not configured.")
 
     message = f"{scope}:{value}".encode()
     key = secret.get_secret_value().encode()
@@ -117,9 +117,7 @@ def check_login_rate_limit(
     retry_after = 0
 
     for bucket in blocked_buckets:
-        remaining = (
-            _as_utc(bucket.blocked_until) - current_time
-        ).total_seconds()
+        remaining = (_as_utc(bucket.blocked_until) - current_time).total_seconds()
 
         retry_after = max(retry_after, math.ceil(remaining))
 
@@ -149,11 +147,11 @@ def _record_bucket_failure(
     attempt_limit: int,
     now: datetime,
 ) -> None:
+    """Atomically record a failed password-login attempt."""
+
     model = LoginRateLimitBucket
 
-    expired_window = (
-        model.window_started_at <= now - WINDOW_DURATION
-    )
+    expired_window = model.window_started_at <= now - WINDOW_DURATION
 
     effective_attempts = case(
         (expired_window, 1),
@@ -174,11 +172,7 @@ def _record_bucket_failure(
         key_hash=key_hash,
         attempts=1,
         window_started_at=now,
-        blocked_until=(
-            now + BLOCK_DURATION
-            if attempt_limit <= 1
-            else None
-        ),
+        blocked_until=(now + BLOCK_DURATION if attempt_limit <= 1 else None),
         created_at=now,
         updated_at=now,
     )
@@ -197,11 +191,7 @@ def _record_bucket_failure(
             "blocked_until": case(
                 (
                     expired_window,
-                    (
-                        now + BLOCK_DURATION
-                        if attempt_limit <= 1
-                        else None
-                    ),
+                    (now + BLOCK_DURATION if attempt_limit <= 1 else None),
                 ),
                 else_=blocked_after_failure,
             ),
@@ -260,3 +250,131 @@ def clear_login_rate_limits(
             LoginRateLimitBucket.key_hash == account_key_hash,
         )
     )
+
+
+def _consume_google_bucket(
+    db: Session,
+    *,
+    scope: str,
+    key_hash: str,
+    attempt_limit: int,
+    now: datetime,
+) -> int:
+    """Atomically admit or reject one Google authentication request."""
+
+    model = LoginRateLimitBucket
+
+    expired_window = model.window_started_at <= now - WINDOW_DURATION
+
+    effective_attempts = case(
+        (expired_window, 1),
+        else_=model.attempts + 1,
+    )
+
+    blocked_after_attempt = case(
+        (
+            effective_attempts >= attempt_limit,
+            now + BLOCK_DURATION,
+        ),
+        else_=model.blocked_until,
+    )
+
+    statement = _build_insert(db).values(
+        id=uuid.uuid4(),
+        scope=scope,
+        key_hash=key_hash,
+        attempts=1,
+        window_started_at=now,
+        blocked_until=(now + BLOCK_DURATION if attempt_limit <= 1 else None),
+        created_at=now,
+        updated_at=now,
+    )
+
+    statement = statement.on_conflict_do_update(
+        index_elements=[
+            model.scope,
+            model.key_hash,
+        ],
+        set_={
+            "attempts": effective_attempts,
+            "window_started_at": case(
+                (expired_window, now),
+                else_=model.window_started_at,
+            ),
+            "blocked_until": case(
+                (
+                    expired_window,
+                    (now + BLOCK_DURATION if attempt_limit <= 1 else None),
+                ),
+                else_=blocked_after_attempt,
+            ),
+            "updated_at": now,
+        },
+        where=or_(
+            model.blocked_until.is_(None),
+            model.blocked_until <= now,
+        ),
+    ).returning(model.blocked_until)
+
+    updated_row = db.execute(statement).one_or_none()
+
+    if updated_row is None:
+        # The conditional upsert found an active block and did not
+        # modify the row. Read the block expiry after the upsert has
+        # resolved any concurrent conflicting write.
+        blocked_until = db.scalar(
+            select(model.blocked_until).where(
+                model.scope == scope,
+                model.key_hash == key_hash,
+            )
+        )
+    else:
+        blocked_until = updated_row[0]
+
+    db.commit()
+
+    if blocked_until is None:
+        return 0
+
+    remaining = (_as_utc(blocked_until) - _utc_now()).total_seconds()
+
+    return max(1, math.ceil(remaining)) if remaining > 0 else 0
+
+
+def consume_google_login_rate_limit(
+    db: Session,
+    *,
+    scope: str,
+    ip_address: str,
+) -> int:
+    """Atomically record a Google login request and return its retry delay.
+
+    A positive result means the request must be rejected with HTTP 429.
+    The counter is committed before the caller processes the request.
+    """
+
+    limits = {
+        "google_start": GOOGLE_START_ATTEMPT_LIMIT,
+        "google_complete": GOOGLE_COMPLETE_ATTEMPT_LIMIT,
+    }
+
+    attempt_limit = limits.get(scope)
+
+    if attempt_limit is None:
+        raise ValueError("Unsupported Google login rate-limit scope.")
+
+    normalized_ip = _normalize_ip_address(ip_address or "unknown")
+    key_hash = _key_hash(scope, normalized_ip)
+    now = _utc_now()
+
+    try:
+        return _consume_google_bucket(
+            db,
+            scope=scope,
+            key_hash=key_hash,
+            attempt_limit=attempt_limit,
+            now=now,
+        )
+    except Exception:
+        db.rollback()
+        raise

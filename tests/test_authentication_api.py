@@ -1,4 +1,3 @@
-
 from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -319,9 +318,7 @@ def test_login_rejects_inactive_account(
     registered_user: dict,
     db_session: Session,
 ) -> None:
-    user = db_session.scalar(
-        select(User).where(User.username == "test_user")
-    )
+    user = db_session.scalar(select(User).where(User.username == "test_user"))
 
     assert user is not None
 
@@ -343,9 +340,7 @@ def test_authenticated_endpoint_rejects_inactive_account(
 ) -> None:
     access_token = login_user(api_client)
 
-    user = db_session.scalar(
-        select(User).where(User.username == "test_user")
-    )
+    user = db_session.scalar(select(User).where(User.username == "test_user"))
 
     assert user is not None
 
@@ -387,11 +382,7 @@ def test_logout_revokes_current_session(
     assert session.revoked_at is not None
 
     events = get_security_events(db_session)
-    logout_events = [
-        event
-        for event in events
-        if event.event_type == "logout"
-    ]
+    logout_events = [event for event in events if event.event_type == "logout"]
 
     assert len(logout_events) == 1
     assert logout_events[0].device_name == "Logout Device"
@@ -525,9 +516,7 @@ def test_session_list_contains_current_and_other_active_sessions(
         "Mobile",
     }
 
-    current_sessions = [
-        item for item in sessions if item["is_current"]
-    ]
+    current_sessions = [item for item in sessions if item["is_current"]]
 
     assert len(current_sessions) == 1
     assert current_sessions[0]["device_name"] == "Mobile"
@@ -613,9 +602,7 @@ def test_revoke_own_session_succeeds(
 
     events = get_security_events(db_session)
     revocation_events = [
-        event
-        for event in events
-        if event.event_type == "session_revoked"
+        event for event in events if event.event_type == "session_revoked"
     ]
 
     assert len(revocation_events) == 1

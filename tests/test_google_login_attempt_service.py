@@ -1,4 +1,3 @@
-
 import base64
 import hashlib
 from datetime import UTC, datetime, timedelta
@@ -18,7 +17,9 @@ from zwaxo.identity.google_login_attempt_service import (
 )
 
 CLIENT_ID = "test-google-client-id"
+OTHER_CLIENT_ID = "other-google-client-id"
 REDIRECT_URI = "com.zwaxo.mobile:/oauth2redirect"
+OTHER_REDIRECT_URI = "https://example.com/google/callback"
 CODE_VERIFIER = "A" * 43
 
 
@@ -55,8 +56,12 @@ def db_session():
 def configured_settings(monkeypatch):
     settings = Settings(
         _env_file=None,
-        google_oauth_client_ids=CLIENT_ID,
-        google_oauth_redirect_uris=REDIRECT_URI,
+        google_oauth_client_ids=f"{CLIENT_ID},{OTHER_CLIENT_ID}",
+        google_oauth_redirect_uris=(f"{REDIRECT_URI},{OTHER_REDIRECT_URI}"),
+        google_oauth_client_redirect_pairs=(
+            '{"test-google-client-id":["com.zwaxo.mobile:/oauth2redirect"],'
+            '"other-google-client-id":["https://example.com/google/callback"]}'
+        ),
         google_login_attempt_expire_seconds=300,
     )
 
@@ -101,12 +106,8 @@ def test_create_attempt_stores_only_state_and_nonce_hashes(
     )
 
     assert stored is not None
-    assert stored.state_hash == hashlib.sha256(
-        attempt.state.encode()
-    ).hexdigest()
-    assert stored.nonce_hash == hashlib.sha256(
-        attempt.nonce.encode()
-    ).hexdigest()
+    assert stored.state_hash == hashlib.sha256(attempt.state.encode()).hexdigest()
+    assert stored.nonce_hash == hashlib.sha256(attempt.nonce.encode()).hexdigest()
 
     assert stored.state_hash != attempt.state
     assert stored.nonce_hash != attempt.nonce
@@ -133,6 +134,8 @@ def test_create_attempt_uses_configured_expiration(
         (CLIENT_ID, "https://attacker.example/callback"),
         ("", REDIRECT_URI),
         (CLIENT_ID, ""),
+        (CLIENT_ID, OTHER_REDIRECT_URI),
+        (OTHER_CLIENT_ID, REDIRECT_URI),
     ],
 )
 def test_create_attempt_rejects_unapproved_client_or_redirect(
@@ -149,9 +152,7 @@ def test_create_attempt_rejects_unapproved_client_or_redirect(
             code_challenge=create_challenge(),
         )
 
-    assert db_session.scalars(
-        select(GoogleLoginAttempt)
-    ).all() == []
+    assert db_session.scalars(select(GoogleLoginAttempt)).all() == []
 
 
 @pytest.mark.parametrize(
@@ -195,9 +196,7 @@ def test_consume_attempt_returns_trusted_data_once(
     assert consumed.attempt_id == created.attempt_id
     assert consumed.client_id == CLIENT_ID
     assert consumed.redirect_uri == REDIRECT_URI
-    assert consumed.nonce_hash == hashlib.sha256(
-        created.nonce.encode()
-    ).hexdigest()
+    assert consumed.nonce_hash == hashlib.sha256(created.nonce.encode()).hexdigest()
     assert consumed.consumed_at is not None
 
 
@@ -244,6 +243,8 @@ def test_consume_attempt_rejects_unknown_state(
     [
         ("another-client", REDIRECT_URI),
         (CLIENT_ID, "https://attacker.example/callback"),
+        (OTHER_CLIENT_ID, REDIRECT_URI),
+        (CLIENT_ID, OTHER_REDIRECT_URI),
     ],
 )
 def test_consume_attempt_rejects_client_or_redirect_mismatch(
@@ -321,10 +322,13 @@ def test_consume_attempt_rejects_invalid_verifier_format(
             code_verifier=verifier,
         )
 
-    assert db_session.get(
-        GoogleLoginAttempt,
-        created.attempt_id,
-    ).consumed_at is None
+    assert (
+        db_session.get(
+            GoogleLoginAttempt,
+            created.attempt_id,
+        ).consumed_at
+        is None
+    )
 
 
 def test_consume_attempt_rejects_expired_attempt(
@@ -356,9 +360,7 @@ def test_consume_attempt_rejects_expired_attempt(
 def test_nonce_claim_hash_matches_stored_nonce_hash():
     nonce = "test-google-nonce"
 
-    expected = hashlib.sha256(
-        nonce.encode()
-    ).hexdigest()
+    expected = hashlib.sha256(nonce.encode()).hexdigest()
 
     assert hash_google_nonce_claim(nonce) == expected
 

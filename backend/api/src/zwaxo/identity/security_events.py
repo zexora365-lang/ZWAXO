@@ -1,4 +1,3 @@
-
 from datetime import datetime
 from typing import Final
 from uuid import UUID

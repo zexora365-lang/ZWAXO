@@ -1,4 +1,3 @@
-
 import re
 from dataclasses import dataclass
 
@@ -50,14 +49,11 @@ def _validate_username(value: str) -> str:
     normalized = value.strip().lower()
 
     if not 3 <= len(normalized) <= 30:
-        raise ValueError(
-            "Username must contain between 3 and 30 characters."
-        )
+        raise ValueError("Username must contain between 3 and 30 characters.")
 
     if not re.fullmatch(r"[a-z0-9_]+", normalized):
         raise ValueError(
-            "Username may contain only lowercase letters, "
-            "numbers, and underscores."
+            "Username may contain only lowercase letters, numbers, and underscores."
         )
 
     return normalized
@@ -70,9 +66,7 @@ def _validate_display_name(value: str) -> str:
     normalized = value.strip()
 
     if not 1 <= len(normalized) <= 80:
-        raise ValueError(
-            "Display name must contain between 1 and 80 characters."
-        )
+        raise ValueError("Display name must contain between 1 and 80 characters.")
 
     return normalized
 
@@ -82,9 +76,7 @@ def _validate_password(value: str) -> None:
         raise TypeError("Password must be text.")
 
     if not 12 <= len(value) <= 23:
-        raise ValueError(
-            "Password must contain between 12 and 23 characters."
-        )
+        raise ValueError("Password must contain between 12 and 23 characters.")
 
     validate_password_strength(value)
 
@@ -114,21 +106,15 @@ def _validate_external_identity(
 
     for field, value in values.items():
         if not isinstance(value, str):
-            raise TypeError(
-                f"External identity {field} must be text."
-            )
+            raise TypeError(f"External identity {field} must be text.")
 
         cleaned = value.strip()
 
         if not cleaned:
-            raise ValueError(
-                f"External identity {field} cannot be empty."
-            )
+            raise ValueError(f"External identity {field} cannot be empty.")
 
         if len(cleaned) > limits[field]:
-            raise ValueError(
-                f"External identity {field} is too long."
-            )
+            raise ValueError(f"External identity {field} is too long.")
 
         normalized[field] = cleaned
 
@@ -140,9 +126,7 @@ def _validate_external_identity(
         external_email = _normalize_email(identity.email)
 
     if identity.email_verified and external_email is None:
-        raise ValueError(
-            "A verified external email address is required."
-        )
+        raise ValueError("A verified external email address is required.")
 
     return ExternalIdentityData(
         provider=normalized["provider"],
@@ -161,17 +145,27 @@ def provision_account(
     display_name: str,
     password: str | None = None,
     external_identity: ExternalIdentityData | None = None,
+    commit: bool = True,
 ) -> User:
-    """Create a user and all required account records atomically."""
+    """Create a user and related records.
+
+    By default, this function commits its own transaction, preserving
+    existing registration behavior.
+
+    Set commit=False when a caller needs to combine account creation
+    with additional security-sensitive database operations. The caller
+    then owns commit and rollback.
+    """
+
+    if not isinstance(commit, bool):
+        raise TypeError("Commit must be a boolean.")
 
     normalized_username = _validate_username(username)
     normalized_email = _normalize_email(email)
     normalized_display_name = _validate_display_name(display_name)
 
     if password is None and external_identity is None:
-        raise ValueError(
-            "An account requires a password or an external identity."
-        )
+        raise ValueError("An account requires a password or an external identity.")
 
     if password is not None:
         _validate_password(password)
@@ -184,20 +178,14 @@ def provision_account(
 
     try:
         existing_username = db.scalar(
-            select(User.id).where(
-                func.lower(User.username) == normalized_username
-            )
+            select(User.id).where(func.lower(User.username) == normalized_username)
         )
 
         if existing_username is not None:
-            raise AccountProvisioningConflictError(
-                "Username is already registered."
-            )
+            raise AccountProvisioningConflictError("Username is already registered.")
 
         existing_email = db.scalar(
-            select(User.id).where(
-                func.lower(User.email) == normalized_email
-            )
+            select(User.id).where(func.lower(User.email) == normalized_email)
         )
 
         if existing_email is not None:
@@ -208,12 +196,9 @@ def provision_account(
         if validated_identity is not None:
             existing_identity = db.scalar(
                 select(UserExternalIdentity.id).where(
-                    UserExternalIdentity.provider
-                    == validated_identity.provider,
-                    UserExternalIdentity.issuer
-                    == validated_identity.issuer,
-                    UserExternalIdentity.subject
-                    == validated_identity.subject,
+                    UserExternalIdentity.provider == validated_identity.provider,
+                    UserExternalIdentity.issuer == validated_identity.issuer,
+                    UserExternalIdentity.subject == validated_identity.subject,
                 )
             )
 
@@ -250,8 +235,11 @@ def provision_account(
             )
 
         db.add(user)
-        db.commit()
-        db.refresh(user)
+        db.flush()
+
+        if commit:
+            db.commit()
+            db.refresh(user)
 
         return user
 

@@ -1,4 +1,3 @@
-
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -56,9 +55,7 @@ def test_google_login_attempt_can_be_created(db_session) -> None:
     db_session.commit()
 
     stored = db_session.scalar(
-        select(GoogleLoginAttempt).where(
-            GoogleLoginAttempt.state_hash == "a" * 64
-        )
+        select(GoogleLoginAttempt).where(GoogleLoginAttempt.state_hash == "a" * 64)
     )
 
     assert stored is not None
@@ -83,9 +80,7 @@ def test_google_login_attempt_stores_hashes_not_raw_values(
     db_session.commit()
 
     stored = db_session.scalar(
-        select(GoogleLoginAttempt).where(
-            GoogleLoginAttempt.state_hash == state_hash
-        )
+        select(GoogleLoginAttempt).where(GoogleLoginAttempt.state_hash == state_hash)
     )
 
     assert stored is not None
@@ -112,9 +107,7 @@ def test_google_login_attempt_state_hash_must_be_unique(
 
     db_session.rollback()
 
-    attempts = db_session.scalars(
-        select(GoogleLoginAttempt)
-    ).all()
+    attempts = db_session.scalars(select(GoogleLoginAttempt)).all()
 
     assert len(attempts) == 1
 
@@ -173,9 +166,7 @@ def test_google_login_attempt_rejects_non_s256_pkce_method(
 
     db_session.rollback()
 
-    assert db_session.scalar(
-        select(GoogleLoginAttempt)
-    ) is None
+    assert db_session.scalar(select(GoogleLoginAttempt)) is None
 
 
 @pytest.mark.parametrize(
@@ -204,9 +195,7 @@ def test_google_login_attempt_rejects_invalid_security_field_lengths(
 
     db_session.rollback()
 
-    assert db_session.scalar(
-        select(GoogleLoginAttempt)
-    ) is None
+    assert db_session.scalar(select(GoogleLoginAttempt)) is None
 
 
 def test_google_login_attempt_accepts_exact_security_field_lengths(
@@ -222,9 +211,7 @@ def test_google_login_attempt_accepts_exact_security_field_lengths(
     db_session.commit()
 
     stored = db_session.scalar(
-        select(GoogleLoginAttempt).where(
-            GoogleLoginAttempt.state_hash == "d" * 64
-        )
+        select(GoogleLoginAttempt).where(GoogleLoginAttempt.state_hash == "d" * 64)
     )
 
     assert stored is not None

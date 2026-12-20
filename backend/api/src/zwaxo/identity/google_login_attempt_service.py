@@ -1,4 +1,3 @@
-
 import base64
 import hashlib
 import hmac
@@ -45,16 +44,14 @@ def _sha256_hex(value: str) -> str:
 
 def _is_valid_pkce_challenge(value: str) -> bool:
     return (
-        isinstance(value, str)
-        and re.fullmatch(r"[A-Za-z0-9_-]{43}", value) is not None
+        isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{43}", value) is not None
     )
 
 
 def _is_valid_pkce_verifier(value: str) -> bool:
     return (
         isinstance(value, str)
-        and re.fullmatch(r"[A-Za-z0-9._~-]{43,128}", value)
-        is not None
+        and re.fullmatch(r"[A-Za-z0-9._~-]{43,128}", value) is not None
     )
 
 
@@ -73,6 +70,21 @@ def _normalize_datetime(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
+def _is_approved_client_redirect_pair(
+    client_id: str,
+    redirect_uri: str,
+) -> bool:
+    """Require an explicitly configured client and redirect combination."""
+
+    settings = get_settings()
+
+    return (
+        isinstance(client_id, str)
+        and isinstance(redirect_uri, str)
+        and (client_id, redirect_uri) in settings.google_oauth_client_redirect_allowlist
+    )
+
+
 def create_google_login_attempt(
     db: Session,
     *,
@@ -82,19 +94,7 @@ def create_google_login_attempt(
 ) -> CreatedGoogleLoginAttempt:
     """Create a short-lived Google login attempt."""
 
-    settings = get_settings()
-
-    if (
-        not isinstance(client_id, str)
-        or client_id not in settings.google_oauth_client_id_allowlist
-    ):
-        raise GoogleLoginAttemptError("Google login configuration is invalid.")
-
-    if (
-        not isinstance(redirect_uri, str)
-        or redirect_uri
-        not in settings.google_oauth_redirect_uri_allowlist
-    ):
+    if not _is_approved_client_redirect_pair(client_id, redirect_uri):
         raise GoogleLoginAttemptError("Google login configuration is invalid.")
 
     if len(redirect_uri) > 2048:
@@ -103,10 +103,10 @@ def create_google_login_attempt(
     if not _is_valid_pkce_challenge(code_challenge):
         raise GoogleLoginAttemptError("Google login request is invalid.")
 
+    settings = get_settings()
+
     now = datetime.now(UTC)
-    expires_at = now + timedelta(
-        seconds=settings.google_login_attempt_expire_seconds
-    )
+    expires_at = now + timedelta(seconds=settings.google_login_attempt_expire_seconds)
 
     state = secrets.token_urlsafe(32)
     nonce = secrets.token_urlsafe(32)
@@ -150,10 +150,7 @@ def consume_google_login_attempt(
     if not isinstance(state, str) or not state:
         raise GoogleLoginAttemptError("Google login attempt is invalid.")
 
-    if not isinstance(client_id, str) or not client_id:
-        raise GoogleLoginAttemptError("Google login attempt is invalid.")
-
-    if not isinstance(redirect_uri, str) or not redirect_uri:
+    if not _is_approved_client_redirect_pair(client_id, redirect_uri):
         raise GoogleLoginAttemptError("Google login attempt is invalid.")
 
     if not _is_valid_pkce_verifier(code_verifier):
@@ -162,9 +159,7 @@ def consume_google_login_attempt(
     state_hash = _sha256_hex(state)
 
     attempt = db.scalar(
-        select(GoogleLoginAttempt).where(
-            GoogleLoginAttempt.state_hash == state_hash
-        )
+        select(GoogleLoginAttempt).where(GoogleLoginAttempt.state_hash == state_hash)
     )
 
     if attempt is None:
@@ -211,9 +206,7 @@ def consume_google_login_attempt(
 
         if result.rowcount != 1:
             db.rollback()
-            raise GoogleLoginAttemptError(
-                "Google login attempt is invalid."
-            )
+            raise GoogleLoginAttemptError("Google login attempt is invalid.")
 
         db.commit()
 

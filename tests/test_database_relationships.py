@@ -1,4 +1,3 @@
-
 from datetime import UTC, datetime
 
 from sqlalchemy.orm import configure_mappers

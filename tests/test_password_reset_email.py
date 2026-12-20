@@ -1,4 +1,3 @@
-
 from zwaxo.identity.password_reset_email import (
     NullPasswordResetEmailSender,
     PasswordResetEmail,

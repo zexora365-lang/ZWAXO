@@ -1,3 +1,4 @@
+import hashlib
 
 import pytest
 from google.auth.exceptions import GoogleAuthError
@@ -10,13 +11,16 @@ from zwaxo.identity.google_verification import (
 )
 
 EXPECTED_NONCE = "secure-random-login-nonce"
+EXPECTED_NONCE_HASH = hashlib.sha256(EXPECTED_NONCE.encode("utf-8")).hexdigest()
+EXPECTED_CLIENT_ID = "web-client-id"
+OTHER_CLIENT_ID = "android-client-id"
 
 
 @pytest.fixture
 def configured_settings(monkeypatch):
     settings = Settings(
         _env_file=None,
-        google_oauth_client_ids="web-client-id,android-client-id",
+        google_oauth_client_ids=("web-client-id,android-client-id"),
     )
 
     monkeypatch.setattr(
@@ -33,8 +37,8 @@ def valid_claims():
     return {
         "iss": GOOGLE_ISSUER,
         "sub": "google-subject-123",
-        "aud": "web-client-id",
-        "azp": "web-client-id",
+        "aud": EXPECTED_CLIENT_ID,
+        "azp": EXPECTED_CLIENT_ID,
         "iat": 1_700_000_000,
         "exp": 1_700_003_600,
         "nonce": EXPECTED_NONCE,
@@ -43,10 +47,23 @@ def valid_claims():
     }
 
 
+def verify(claims=None, **kwargs):
+    arguments = {
+        "expected_client_id": EXPECTED_CLIENT_ID,
+        "expected_nonce_hash": EXPECTED_NONCE_HASH,
+    }
+    arguments.update(kwargs)
+
+    return verify_google_id_token(
+        "test-google-token",
+        **arguments,
+    )
+
+
 def mock_google_verification(monkeypatch, claims):
     def fake_verify(token, request, audience):
         assert token == "test-google-token"
-        assert audience == ["web-client-id", "android-client-id"]
+        assert audience == EXPECTED_CLIENT_ID
         return claims
 
     monkeypatch.setattr(
@@ -63,10 +80,7 @@ def test_valid_google_token_returns_trusted_identity(
 ):
     mock_google_verification(monkeypatch, valid_claims)
 
-    identity = verify_google_id_token(
-        "test-google-token",
-        expected_nonce=EXPECTED_NONCE,
-    )
+    identity = verify()
 
     assert identity.provider == "google"
     assert identity.issuer == GOOGLE_ISSUER
@@ -75,7 +89,7 @@ def test_valid_google_token_returns_trusted_identity(
     assert identity.email_verified is True
 
 
-def test_google_verification_uses_configured_audience_allowlist(
+def test_google_verification_uses_exact_client_id(
     configured_settings,
     valid_claims,
     monkeypatch,
@@ -92,15 +106,16 @@ def test_google_verification_uses_configured_audience_allowlist(
         fake_verify,
     )
 
-    verify_google_id_token(
-        "test-google-token",
-        expected_nonce=EXPECTED_NONCE,
-    )
+    verify()
 
-    assert calls["audience"] == [
-        "web-client-id",
-        "android-client-id",
-    ]
+    assert calls["audience"] == EXPECTED_CLIENT_ID
+
+
+def test_google_verification_rejects_unconfigured_client(
+    configured_settings,
+):
+    with pytest.raises(GoogleIdentityVerificationError):
+        verify(expected_client_id="unknown-client-id")
 
 
 def test_google_verification_rejects_missing_configuration(
@@ -115,30 +130,49 @@ def test_google_verification_rejects_missing_configuration(
     )
 
     with pytest.raises(GoogleIdentityVerificationError):
-        verify_google_id_token(
-            "test-google-token",
-            expected_nonce=EXPECTED_NONCE,
-        )
+        verify()
 
 
 @pytest.mark.parametrize(
-    "token,nonce",
+    "token,client_id,nonce_hash",
     [
-        ("", EXPECTED_NONCE),
-        ("   ", EXPECTED_NONCE),
-        ("test-google-token", ""),
+        ("", EXPECTED_CLIENT_ID, EXPECTED_NONCE_HASH),
+        ("   ", EXPECTED_CLIENT_ID, EXPECTED_NONCE_HASH),
+        ("test-google-token", "", EXPECTED_NONCE_HASH),
+        ("test-google-token", EXPECTED_CLIENT_ID, ""),
     ],
 )
 def test_google_verification_rejects_empty_input(
     configured_settings,
     token,
-    nonce,
+    client_id,
+    nonce_hash,
 ):
     with pytest.raises(GoogleIdentityVerificationError):
         verify_google_id_token(
             token,
-            expected_nonce=nonce,
+            expected_client_id=client_id,
+            expected_nonce_hash=nonce_hash,
         )
+
+
+@pytest.mark.parametrize(
+    "nonce_hash",
+    [
+        "x" * 64,
+        "A" * 64,
+        "a" * 63,
+        "a" * 65,
+        None,
+        123,
+    ],
+)
+def test_google_verification_rejects_invalid_nonce_hash(
+    configured_settings,
+    nonce_hash,
+):
+    with pytest.raises(GoogleIdentityVerificationError):
+        verify(expected_nonce_hash=nonce_hash)
 
 
 @pytest.mark.parametrize(
@@ -163,10 +197,7 @@ def test_google_verification_rejects_library_verification_errors(
     )
 
     with pytest.raises(GoogleIdentityVerificationError):
-        verify_google_id_token(
-            "test-google-token",
-            expected_nonce=EXPECTED_NONCE,
-        )
+        verify()
 
 
 def test_unexpected_programming_errors_are_not_silenced(
@@ -186,10 +217,7 @@ def test_unexpected_programming_errors_are_not_silenced(
         RuntimeError,
         match="internal verification detail",
     ):
-        verify_google_id_token(
-            "test-google-token",
-            expected_nonce=EXPECTED_NONCE,
-        )
+        verify()
 
 
 @pytest.mark.parametrize(
@@ -218,10 +246,7 @@ def test_google_verification_rejects_invalid_identity_claims(
     mock_google_verification(monkeypatch, claims)
 
     with pytest.raises(GoogleIdentityVerificationError):
-        verify_google_id_token(
-            "test-google-token",
-            expected_nonce=EXPECTED_NONCE,
-        )
+        verify()
 
 
 def test_google_verification_accepts_legacy_google_issuer(
@@ -234,10 +259,7 @@ def test_google_verification_accepts_legacy_google_issuer(
 
     mock_google_verification(monkeypatch, claims)
 
-    identity = verify_google_id_token(
-        "test-google-token",
-        expected_nonce=EXPECTED_NONCE,
-    )
+    identity = verify()
 
     assert identity.issuer == GOOGLE_ISSUER
 
@@ -246,6 +268,7 @@ def test_google_verification_accepts_legacy_google_issuer(
     "audience",
     [
         "unknown-client-id",
+        OTHER_CLIENT_ID,
         ["web-client-id", "android-client-id"],
         [],
         None,
@@ -263,17 +286,14 @@ def test_google_verification_rejects_invalid_audience(
     mock_google_verification(monkeypatch, claims)
 
     with pytest.raises(GoogleIdentityVerificationError):
-        verify_google_id_token(
-            "test-google-token",
-            expected_nonce=EXPECTED_NONCE,
-        )
+        verify()
 
 
 @pytest.mark.parametrize(
     "authorized_party",
     [
         "unknown-client-id",
-        "android-client-id",
+        OTHER_CLIENT_ID,
         ["web-client-id"],
         "",
     ],
@@ -290,10 +310,7 @@ def test_google_verification_rejects_invalid_authorized_party(
     mock_google_verification(monkeypatch, claims)
 
     with pytest.raises(GoogleIdentityVerificationError):
-        verify_google_id_token(
-            "test-google-token",
-            expected_nonce=EXPECTED_NONCE,
-        )
+        verify()
 
 
 def test_google_verification_accepts_missing_authorized_party(
@@ -306,10 +323,7 @@ def test_google_verification_accepts_missing_authorized_party(
 
     mock_google_verification(monkeypatch, claims)
 
-    identity = verify_google_id_token(
-        "test-google-token",
-        expected_nonce=EXPECTED_NONCE,
-    )
+    identity = verify()
 
     assert identity.subject == "google-subject-123"
 
@@ -342,10 +356,7 @@ def test_google_verification_rejects_invalid_numeric_dates(
     mock_google_verification(monkeypatch, claims)
 
     with pytest.raises(GoogleIdentityVerificationError):
-        verify_google_id_token(
-            "test-google-token",
-            expected_nonce=EXPECTED_NONCE,
-        )
+        verify()
 
 
 def test_google_verification_rejects_expiration_before_issuance(
@@ -359,10 +370,7 @@ def test_google_verification_rejects_expiration_before_issuance(
     mock_google_verification(monkeypatch, claims)
 
     with pytest.raises(GoogleIdentityVerificationError):
-        verify_google_id_token(
-            "test-google-token",
-            expected_nonce=EXPECTED_NONCE,
-        )
+        verify()
 
 
 def test_google_verification_rejects_subject_longer_than_database_limit(
@@ -376,10 +384,7 @@ def test_google_verification_rejects_subject_longer_than_database_limit(
     mock_google_verification(monkeypatch, claims)
 
     with pytest.raises(GoogleIdentityVerificationError):
-        verify_google_id_token(
-            "test-google-token",
-            expected_nonce=EXPECTED_NONCE,
-        )
+        verify()
 
 
 def test_google_verification_rejects_email_longer_than_database_limit(
@@ -393,7 +398,46 @@ def test_google_verification_rejects_email_longer_than_database_limit(
     mock_google_verification(monkeypatch, claims)
 
     with pytest.raises(GoogleIdentityVerificationError):
-        verify_google_id_token(
-            "test-google-token",
-            expected_nonce=EXPECTED_NONCE,
-        )
+        verify()
+
+
+def test_google_verification_rejects_nonce_hash_mismatch(
+    configured_settings,
+    valid_claims,
+    monkeypatch,
+):
+    claims = valid_claims.copy()
+    claims["nonce"] = "another-login-nonce"
+
+    mock_google_verification(monkeypatch, claims)
+
+    with pytest.raises(GoogleIdentityVerificationError):
+        verify()
+
+
+def test_google_verification_rejects_wrong_expected_nonce_hash(
+    configured_settings,
+    valid_claims,
+    monkeypatch,
+):
+    mock_google_verification(monkeypatch, valid_claims)
+
+    wrong_hash = hashlib.sha256(b"another-login-nonce").hexdigest()
+
+    with pytest.raises(GoogleIdentityVerificationError):
+        verify(expected_nonce_hash=wrong_hash)
+
+
+def test_google_verification_rejects_android_token_for_web_attempt(
+    configured_settings,
+    valid_claims,
+    monkeypatch,
+):
+    claims = valid_claims.copy()
+    claims["aud"] = OTHER_CLIENT_ID
+    claims["azp"] = OTHER_CLIENT_ID
+
+    mock_google_verification(monkeypatch, claims)
+
+    with pytest.raises(GoogleIdentityVerificationError):
+        verify()

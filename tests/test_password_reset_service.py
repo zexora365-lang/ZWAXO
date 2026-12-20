@@ -1,4 +1,3 @@
-
 from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 
@@ -128,8 +127,7 @@ def get_reset_token(
 ) -> PasswordResetToken:
     reset = db_session.scalar(
         select(PasswordResetToken).where(
-            PasswordResetToken.token_hash
-            == hash_password_reset_token(raw_token)
+            PasswordResetToken.token_hash == hash_password_reset_token(raw_token)
         )
     )
 
@@ -141,9 +139,7 @@ def get_user_credential(
     db_session: Session,
 ) -> UserCredential:
     credential = db_session.scalar(
-        select(UserCredential)
-        .join(User)
-        .where(User.username == "reset_user")
+        select(UserCredential).join(User).where(User.username == "reset_user")
     )
 
     assert credential is not None
@@ -211,9 +207,7 @@ def test_reset_request_for_unknown_email_does_not_send_email(
     assert result is None
     assert sender.messages == []
 
-    reset_tokens = list(
-        db_session.scalars(select(PasswordResetToken)).all()
-    )
+    reset_tokens = list(db_session.scalars(select(PasswordResetToken)).all())
 
     assert reset_tokens == []
 

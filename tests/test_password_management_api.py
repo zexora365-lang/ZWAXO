@@ -1,4 +1,3 @@
-
 from collections.abc import Generator
 
 import pytest
@@ -123,9 +122,7 @@ def get_user_credential(
     db_session: Session,
 ) -> UserCredential:
     credential = db_session.scalar(
-        select(UserCredential).join(User).where(
-            User.username == "test_user"
-        )
+        select(UserCredential).join(User).where(User.username == "test_user")
     )
 
     assert credential is not None
@@ -199,9 +196,7 @@ def test_password_change_succeeds_and_preserves_current_session(
 
     events = get_security_events(db_session)
     password_events = [
-        event
-        for event in events
-        if event.event_type == PASSWORD_CHANGED
+        event for event in events if event.event_type == PASSWORD_CHANGED
     ]
 
     assert len(password_events) == 1

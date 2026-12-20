@@ -1,4 +1,3 @@
-
 from collections.abc import Generator
 
 import pytest
@@ -90,9 +89,7 @@ def test_login_rate_limit_returns_429_and_retry_after(
             json=login_payload(),
         )
 
-        assert response.status_code == 401, (
-            f"Attempt {attempt + 1} should return 401."
-        )
+        assert response.status_code == 401, f"Attempt {attempt + 1} should return 401."
 
     blocked_response = api_client.post(
         "/v1/auth/login",
@@ -111,18 +108,14 @@ def test_login_rate_limit_returns_429_and_retry_after(
     assert 1 <= int(retry_after) <= 60
 
     account_bucket = db_session.scalar(
-        select(LoginRateLimitBucket).where(
-            LoginRateLimitBucket.scope == "account"
-        )
+        select(LoginRateLimitBucket).where(LoginRateLimitBucket.scope == "account")
     )
 
     assert account_bucket is not None
     assert account_bucket.attempts == 8
     assert account_bucket.blocked_until is not None
 
-    sessions = db_session.scalars(
-        select(UserSession)
-    ).all()
+    sessions = db_session.scalars(select(UserSession)).all()
 
     assert sessions == []
 
@@ -146,9 +139,7 @@ def test_blocked_login_does_not_increment_failure_counter(
     assert first_blocked_response.status_code == 429
 
     account_bucket = db_session.scalar(
-        select(LoginRateLimitBucket).where(
-            LoginRateLimitBucket.scope == "account"
-        )
+        select(LoginRateLimitBucket).where(LoginRateLimitBucket.scope == "account")
     )
 
     assert account_bucket is not None
@@ -176,9 +167,7 @@ def test_invalid_login_still_returns_generic_401(
     )
 
     assert response.status_code == 401
-    assert response.json() == {
-        "detail": "Invalid username/email or password."
-    }
+    assert response.json() == {"detail": "Invalid username/email or password."}
 
     assert response.headers.get("www-authenticate") == "Bearer"
     assert response.headers.get("Retry-After") is None

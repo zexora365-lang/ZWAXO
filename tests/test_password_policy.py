@@ -1,4 +1,3 @@
-
 import pytest
 from pydantic import ValidationError
 from zwaxo.identity.schemas import RegistrationRequest
@@ -14,9 +13,7 @@ def make_registration(password: str) -> dict[str, str]:
 
 
 def test_strong_password_is_accepted() -> None:
-    registration = RegistrationRequest(
-        **make_registration("Strong-Password-123!")
-    )
+    registration = RegistrationRequest(**make_registration("Strong-Password-123!"))
 
     assert registration.password == "Strong-Password-123!"
 
@@ -42,9 +39,7 @@ def test_password_with_exactly_23_characters_is_accepted() -> None:
 
     assert len(password) == 23
 
-    registration = RegistrationRequest(
-        **make_registration(password)
-    )
+    registration = RegistrationRequest(**make_registration(password))
 
     assert registration.password == password
 

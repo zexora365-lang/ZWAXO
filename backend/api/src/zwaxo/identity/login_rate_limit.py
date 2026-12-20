@@ -1,4 +1,3 @@
-
 import uuid
 from datetime import datetime
 
@@ -16,7 +15,7 @@ from zwaxo.database.session import Base
 
 
 class LoginRateLimitBucket(Base):
-    """Stores a shared, privacy-preserving login rate-limit bucket."""
+    """Stores privacy-preserving authentication rate-limit buckets."""
 
     __tablename__ = "login_rate_limit_buckets"
 
@@ -27,7 +26,7 @@ class LoginRateLimitBucket(Base):
             name="uq_login_rate_limit_scope_key",
         ),
         CheckConstraint(
-            "scope IN ('ip', 'account')",
+            "scope IN ('ip', 'account', 'google_start', 'google_complete')",
             name="ck_login_rate_limit_scope",
         ),
         CheckConstraint(

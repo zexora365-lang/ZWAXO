@@ -1,4 +1,3 @@
-
 from zwaxo.database.session import Base
 from zwaxo.identity.credentials import UserCredential
 from zwaxo.identity.external_identity import UserExternalIdentity

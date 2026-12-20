@@ -1,4 +1,3 @@
-
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from zwaxo.identity.security_event import UserSecurityEvent

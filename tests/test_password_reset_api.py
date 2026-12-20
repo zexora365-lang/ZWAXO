@@ -1,4 +1,3 @@
-
 from collections.abc import Generator
 
 import pytest
@@ -55,9 +54,7 @@ class FailingPasswordResetEmailSender:
         message: PasswordResetEmail,
     ) -> None:
         self.messages.append(message)
-        raise PasswordResetEmailDeliveryError(
-            "Simulated email delivery failure."
-        )
+        raise PasswordResetEmailDeliveryError("Simulated email delivery failure.")
 
 
 @pytest.fixture(autouse=True)
@@ -65,9 +62,7 @@ def configure_password_reset_rate_limiter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     test_settings = Settings(
-        password_reset_rate_limit_hmac_secret=SecretStr(
-            RATE_LIMIT_SECRET
-        )
+        password_reset_rate_limit_hmac_secret=SecretStr(RATE_LIMIT_SECRET)
     )
 
     monkeypatch.setattr(
@@ -115,9 +110,7 @@ def api_client(
     test_session_factory,
     email_sender: FakePasswordResetEmailSender,
 ) -> Generator[TestClient, None, None]:
-    app.dependency_overrides[
-        get_password_reset_email_sender
-    ] = lambda: email_sender
+    app.dependency_overrides[get_password_reset_email_sender] = lambda: email_sender
 
     with TestClient(app) as client:
         yield client
@@ -181,8 +174,7 @@ def get_reset_token(
 ) -> PasswordResetToken:
     reset = db_session.scalar(
         select(PasswordResetToken).where(
-            PasswordResetToken.token_hash
-            == hash_password_reset_token(raw_token)
+            PasswordResetToken.token_hash == hash_password_reset_token(raw_token)
         )
     )
 
@@ -194,9 +186,7 @@ def get_user_credential(
     db_session: Session,
 ) -> UserCredential:
     credential = db_session.scalar(
-        select(UserCredential)
-        .join(User)
-        .where(User.username == "reset_api_user")
+        select(UserCredential).join(User).where(User.username == "reset_api_user")
     )
 
     assert credential is not None
@@ -235,19 +225,14 @@ def test_reset_request_returns_same_public_response_for_known_and_unknown_email(
 
     assert known_response.json() == {
         "detail": (
-            "If an eligible account exists, password-reset "
-            "instructions will be sent."
+            "If an eligible account exists, password-reset instructions will be sent."
         )
     }
 
     assert len(email_sender.messages) == 1
-    assert email_sender.messages[0].recipient == (
-        "reset-api@example.com"
-    )
+    assert email_sender.messages[0].recipient == ("reset-api@example.com")
 
-    assert email_sender.messages[0].reset_token not in (
-        known_response.text
-    )
+    assert email_sender.messages[0].reset_token not in (known_response.text)
 
 
 def test_reset_request_does_not_expose_token_in_response(
@@ -318,8 +303,7 @@ def test_reset_request_provider_failure_keeps_generic_response_and_consumes_toke
     assert response.status_code == 202
     assert response.json() == {
         "detail": (
-            "If an eligible account exists, password-reset "
-            "instructions will be sent."
+            "If an eligible account exists, password-reset instructions will be sent."
         )
     }
 

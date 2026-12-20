@@ -1,4 +1,3 @@
-
 import re
 from datetime import datetime
 from typing import Annotated, Literal
@@ -30,9 +29,7 @@ def validate_password_strength(value: str) -> str:
 
     if missing:
         raise ValueError(
-            "Password must contain at least one "
-            + ", ".join(missing)
-            + "."
+            "Password must contain at least one " + ", ".join(missing) + "."
         )
 
     return value
@@ -51,8 +48,7 @@ class RegistrationRequest(BaseModel):
 
         if not re.fullmatch(r"[a-z0-9_]+", value):
             raise ValueError(
-                "Username may contain only lowercase letters, "
-                "numbers, and underscores."
+                "Username may contain only lowercase letters, numbers, and underscores."
             )
 
         return value

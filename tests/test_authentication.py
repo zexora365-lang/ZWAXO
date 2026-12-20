@@ -1,4 +1,3 @@
-
 from datetime import UTC, datetime
 
 import pytest
@@ -105,9 +104,7 @@ def test_login_creates_hashed_database_session(
         ip_address="127.0.0.1",
     )
 
-    stored_session = db_session.scalar(
-        select(UserSession)
-    )
+    stored_session = db_session.scalar(select(UserSession))
 
     assert stored_session is not None
     assert stored_session.token_hash == hash_access_token(token)
@@ -139,9 +136,7 @@ def test_successful_login_records_security_event(
     )
 
     events = db_session.scalars(
-        select(UserSecurityEvent).where(
-            UserSecurityEvent.user_id == user.id
-        )
+        select(UserSecurityEvent).where(UserSecurityEvent.user_id == user.id)
     ).all()
 
     assert len(events) == 1
@@ -194,9 +189,7 @@ def test_login_event_does_not_contain_access_token_or_password(
     )
 
     event = db_session.scalar(
-        select(UserSecurityEvent).where(
-            UserSecurityEvent.user_id == user.id
-        )
+        select(UserSecurityEvent).where(UserSecurityEvent.user_id == user.id)
     )
 
     assert event is not None
@@ -246,9 +239,7 @@ def test_invalid_password_records_failed_login_event(
         )
 
     events = db_session.scalars(
-        select(UserSecurityEvent).where(
-            UserSecurityEvent.user_id == user.id
-        )
+        select(UserSecurityEvent).where(UserSecurityEvent.user_id == user.id)
     ).all()
 
     assert len(events) == 1
@@ -282,9 +273,7 @@ def test_unknown_account_does_not_create_user_specific_event(
             "Wrong-Password-123!",
         )
 
-    assert db_session.scalar(
-        select(UserSecurityEvent)
-    ) is None
+    assert db_session.scalar(select(UserSecurityEvent)) is None
 
     assert db_session.scalar(select(UserSession)) is None
 
@@ -321,9 +310,7 @@ def test_inactive_account_records_failed_login_event(
         )
 
     events = db_session.scalars(
-        select(UserSecurityEvent).where(
-            UserSecurityEvent.user_id == user.id
-        )
+        select(UserSecurityEvent).where(UserSecurityEvent.user_id == user.id)
     ).all()
 
     assert len(events) == 1
@@ -342,9 +329,7 @@ def test_legacy_password_hash_is_upgraded_on_login(
         parallelism=1,
     )
 
-    legacy_hash = legacy_hasher.hash(
-        "Strong-Password-123!"
-    )
+    legacy_hash = legacy_hasher.hash("Strong-Password-123!")
 
     assert user.credential is not None
     user.credential.password_hash = legacy_hash
@@ -374,9 +359,7 @@ def test_login_creates_only_one_session_per_request(
         "Strong-Password-123!",
     )
 
-    sessions = db_session.scalars(
-        select(UserSession)
-    ).all()
+    sessions = db_session.scalars(select(UserSession)).all()
 
     assert len(sessions) == 1
 
@@ -400,9 +383,7 @@ def test_multiple_logins_create_distinct_sessions(
 
     assert first_token != second_token
 
-    sessions = db_session.scalars(
-        select(UserSession)
-    ).all()
+    sessions = db_session.scalars(select(UserSession)).all()
 
     assert len(sessions) == 2
     assert sessions[0].token_hash != sessions[1].token_hash

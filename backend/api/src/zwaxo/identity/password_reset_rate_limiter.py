@@ -1,4 +1,3 @@
-
 import hashlib
 import hmac
 import ipaddress
@@ -51,9 +50,7 @@ def _key_hash(scope: str, value: str) -> str:
     secret = settings.password_reset_rate_limit_hmac_secret
 
     if secret is None:
-        raise RuntimeError(
-            "Password-reset rate-limit HMAC secret is not configured."
-        )
+        raise RuntimeError("Password-reset rate-limit HMAC secret is not configured.")
 
     message = f"{scope}:{value}".encode()
     key = secret.get_secret_value().encode("utf-8")
@@ -82,8 +79,7 @@ def _build_insert(db: Session):
         return sqlite_insert(PasswordResetRateLimitBucket)
 
     raise RuntimeError(
-        "Unsupported database dialect for password-reset rate limiting: "
-        f"{dialect}"
+        f"Unsupported database dialect for password-reset rate limiting: {dialect}"
     )
 
 
@@ -124,17 +120,13 @@ def _get_retry_after(
 
     for bucket in blocked_buckets:
         duration = _window_duration(bucket.scope)
-        window_end = (
-            _as_utc(bucket.window_started_at) + duration
-        )
+        window_end = _as_utc(bucket.window_started_at) + duration
         effective_end = min(
             _as_utc(bucket.blocked_until),
             window_end,
         )
 
-        remaining = (
-            effective_end - now
-        ).total_seconds()
+        remaining = (effective_end - now).total_seconds()
 
         retry_after = max(
             retry_after,
@@ -171,9 +163,7 @@ def _record_bucket_attempt(
 ) -> None:
     model = PasswordResetRateLimitBucket
 
-    expired_window = (
-        model.window_started_at <= now - window_duration
-    )
+    expired_window = model.window_started_at <= now - window_duration
 
     effective_attempts = case(
         (expired_window, 1),
@@ -194,11 +184,7 @@ def _record_bucket_attempt(
         key_hash=key_hash,
         attempts=1,
         window_started_at=now,
-        blocked_until=(
-            now + window_duration
-            if attempt_limit <= 1
-            else None
-        ),
+        blocked_until=(now + window_duration if attempt_limit <= 1 else None),
         created_at=now,
         updated_at=now,
     )

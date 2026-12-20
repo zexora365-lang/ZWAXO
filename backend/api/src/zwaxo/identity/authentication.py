@@ -1,4 +1,3 @@
-
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, or_, select
@@ -98,9 +97,7 @@ def authenticate_user(
                 occurred_at=now,
             )
 
-            raise AuthenticationError(
-                "Invalid username/email or password."
-            )
+            raise AuthenticationError("Invalid username/email or password.")
 
         if not user.is_active:
             _record_failed_login(
@@ -112,9 +109,7 @@ def authenticate_user(
                 occurred_at=now,
             )
 
-            raise AuthenticationError(
-                "Invalid username/email or password."
-            )
+            raise AuthenticationError("Invalid username/email or password.")
 
         credential = db.scalar(
             select(UserCredential)
@@ -132,9 +127,7 @@ def authenticate_user(
                 occurred_at=now,
             )
 
-            raise AuthenticationError(
-                "Invalid username/email or password."
-            )
+            raise AuthenticationError("Invalid username/email or password.")
 
         verified, upgraded_hash = verify_password_and_update(
             password,
@@ -151,14 +144,10 @@ def authenticate_user(
                 occurred_at=now,
             )
 
-            raise AuthenticationError(
-                "Invalid username/email or password."
-            )
+            raise AuthenticationError("Invalid username/email or password.")
 
         settings = get_settings()
-        expires_at = now + timedelta(
-            minutes=settings.access_token_expire_minutes
-        )
+        expires_at = now + timedelta(minutes=settings.access_token_expire_minutes)
         access_token = generate_access_token()
 
         if upgraded_hash is not None:

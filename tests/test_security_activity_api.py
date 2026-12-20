@@ -1,4 +1,3 @@
-
 from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 
@@ -264,12 +263,8 @@ def test_security_activity_supports_pagination(
     assert len(second_page["events"]) == 2
     assert second_page["has_more"] is True
 
-    first_ids = {
-        event["id"] for event in first_page["events"]
-    }
-    second_ids = {
-        event["id"] for event in second_page["events"]
-    }
+    first_ids = {event["id"] for event in first_page["events"]}
+    second_ids = {event["id"] for event in second_page["events"]}
 
     assert first_ids.isdisjoint(second_ids)
 
@@ -286,9 +281,7 @@ def test_security_activity_returns_newest_events_first(
     assert len(events) == 1
 
     oldest_event = events[0]
-    oldest_event.created_at = datetime(
-        2026, 12, 15, 10, 0, tzinfo=UTC
-    )
+    oldest_event.created_at = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
     db_session.commit()
 
     for index in range(3):

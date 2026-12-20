@@ -1,4 +1,3 @@
-
 import pytest
 from pydantic import ValidationError
 from zwaxo.identity.schemas import (

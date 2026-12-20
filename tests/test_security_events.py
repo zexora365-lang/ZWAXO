@@ -1,4 +1,3 @@
-
 from datetime import UTC, datetime
 
 import pytest
@@ -81,9 +80,7 @@ def test_supported_security_events_are_recorded(
     db_session.commit()
 
     stored_event = db_session.scalar(
-        select(UserSecurityEvent).where(
-            UserSecurityEvent.id == event.id
-        )
+        select(UserSecurityEvent).where(UserSecurityEvent.id == event.id)
     )
 
     assert stored_event is not None
@@ -243,9 +240,7 @@ def test_security_event_service_leaves_commit_to_caller(
     db_session.rollback()
 
     stored_event = db_session.scalar(
-        select(UserSecurityEvent).where(
-            UserSecurityEvent.id == event.id
-        )
+        select(UserSecurityEvent).where(UserSecurityEvent.id == event.id)
     )
 
     assert stored_event is None
@@ -267,9 +262,7 @@ def test_security_event_rolls_back_with_transaction(
     db_session.rollback()
 
     stored_event = db_session.scalar(
-        select(UserSecurityEvent).where(
-            UserSecurityEvent.id == event_id
-        )
+        select(UserSecurityEvent).where(UserSecurityEvent.id == event_id)
     )
 
     assert stored_event is None

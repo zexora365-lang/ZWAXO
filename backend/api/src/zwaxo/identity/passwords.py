@@ -1,4 +1,3 @@
-
 from pwdlib import PasswordHash, exceptions
 
 _password_hash = PasswordHash.recommended()

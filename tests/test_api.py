@@ -1,4 +1,3 @@
-﻿
 from fastapi.testclient import TestClient
 from zwaxo.core.config import get_settings
 from zwaxo.core.main import app

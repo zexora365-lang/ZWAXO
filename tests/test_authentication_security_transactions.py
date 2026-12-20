@@ -1,4 +1,3 @@
-
 from collections.abc import Generator
 
 import pytest
@@ -98,13 +97,9 @@ def test_successful_login_rolls_back_session_if_event_recording_fails(
 
     db_session.expire_all()
 
-    sessions = db_session.scalars(
-        select(UserSession)
-    ).all()
+    sessions = db_session.scalars(select(UserSession)).all()
 
-    events = db_session.scalars(
-        select(UserSecurityEvent)
-    ).all()
+    events = db_session.scalars(select(UserSecurityEvent)).all()
 
     assert sessions == []
     assert events == []
